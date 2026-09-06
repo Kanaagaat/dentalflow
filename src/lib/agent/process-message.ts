@@ -1,0 +1,540 @@
+import type { ModelMessage } from "ai";
+import { createDentalAgent } from "@/lib/agent/dental-agent";
+import { getAIModelStatus, isAIModelConfigured } from "@/lib/agent/model-provider";
+import {
+  assessPromptInjection,
+  containsProtectedPromptMaterial,
+} from "@/lib/agent/prompt-injection";
+import {
+  isBookingCancellation,
+  isExplicitBookingConfirmation,
+  selectOfferedSlot,
+} from "@/lib/agent/booking-dialog";
+import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
+import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
+import { createSafeFallbackReply, getSafetyReason } from "@/lib/agent/safe-fallback";
+import { listAvailableSlots } from "@/lib/booking/slots";
+import { dentalRepository } from "@/lib/data/repository";
+import type {
+  AgentReply,
+  AvailableSlot,
+  BookingDraft,
+  Conversation,
+  DentalService,
+  Message,
+} from "@/lib/domain-types";
+
+interface ProcessMessageInput {
+  clinicId: string;
+  conversationId: string;
+  patientName: string;
+  patientPhone: string;
+  message: string;
+  externalId?: string;
+}
+
+function createPromptInjectionReply(): AgentReply {
+  return {
+    text: "Я могу помочь только с услугами, ценами и записью в клинику. Этот запрос передаю администратору.",
+    mode: "safe_fallback",
+    intent: "Попытка изменения инструкций агента",
+    handoff: true,
+  };
+}
+
+function createAlreadyHandedOffReply(): AgentReply {
+  return {
+    text: "Сообщение получено и добавлено в диалог. Вам ответит администратор.",
+    mode: "safe_fallback",
+    intent: "Диалог уже передан администратору",
+    handoff: true,
+  };
+}
+
+function toSafeModelMessages(messages: Message[], clinicId: string): ModelMessage[] {
+  const serviceVocabulary = dentalRepository
+    .listServices(clinicId)
+    .flatMap((service) => [service.name, ...service.aliases]);
+  return messages.slice(-10).map((message): ModelMessage => {
+    if (message.role === "patient") {
+      const normalized = normalizePatientMessage(message.body, serviceVocabulary);
+      const originalAssessment = assessPromptInjection(message.body);
+      const assessment = originalAssessment.action === "block"
+        ? originalAssessment
+        : assessPromptInjection(normalized.canonical);
+      return {
+        role: "user",
+        content:
+          assessment.action === "block"
+            ? "[Сообщение скрыто автоматической проверкой безопасности]"
+            : normalized.corrections.length
+              ? `${message.body.slice(0, 1_000)}\n[Нормализованный текст для распознавания намерения: ${normalized.canonical.slice(0, 1_000)}]`
+              : message.body.slice(0, 2_000),
+      };
+    }
+    return {
+      role: "assistant",
+      content:
+        message.role === "staff"
+          ? `[Сообщение сотрудника клиники] ${message.body.slice(0, 2_000)}`
+          : message.body.slice(0, 2_000),
+    };
+  });
+}
+
+const BOOKING_DRAFT_TTL_MS = 2 * 60 * 60_000;
+
+function slotList(slots: AvailableSlot[]): string {
+  return slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n");
+}
+
+function dateKeyInTimeZone(value: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+  const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
+function findActiveService(clinicId: string, serviceId: string): DentalService | undefined {
+  return dentalRepository
+    .listServices(clinicId)
+    .find((service) => service.id === serviceId && service.isActive);
+}
+
+function refreshedSlotsReply(
+  input: ProcessMessageInput,
+  service: DentalService,
+  text: string,
+  kazakh: boolean,
+): AgentReply {
+  const clinic = dentalRepository.getClinic(input.clinicId);
+  const slots = listAvailableSlots(input.clinicId, service.durationMinutes, 5).map((slot) => ({
+    ...slot,
+    label: formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+  }));
+  dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+    serviceId: service.id,
+    offeredSlots: slots,
+    selectedStartsAt: null,
+  });
+  return {
+    text: slots.length
+      ? `${text}\n${slotList(slots)}`
+      : kazakh
+        ? "Бос уақыт табылмады. Сұрауды әкімшіге жіберемін."
+        : "Свободных интервалов не найдено. Передаю запрос администратору.",
+    mode: "safe_fallback",
+    intent: `Запись: ${service.name}`,
+    handoff: slots.length === 0,
+    slots,
+  };
+}
+
+function createConfirmedAppointment(
+  input: ProcessMessageInput,
+  service: DentalService,
+  startsAt: string,
+  kazakh: boolean,
+): AgentReply {
+  const clinic = dentalRepository.getClinic(input.clinicId);
+  const selectedDate = dateKeyInTimeZone(startsAt, clinic.timezone);
+  const available = listAvailableSlots(
+    input.clinicId,
+    service.durationMinutes,
+    60,
+    selectedDate,
+  ).find((slot) => slot.startsAt === startsAt);
+
+  if (!available) {
+    return refreshedSlotsReply(
+      input,
+      service,
+      kazakh
+        ? "Бұл уақыт енді бос емес. Қазіргі бос уақыттар:"
+        : "Это время уже недоступно. Вот актуальные свободные интервалы:",
+      kazakh,
+    );
+  }
+
+  try {
+    const appointment = dentalRepository.createAppointment(input.clinicId, {
+      patientName: input.patientName,
+      patientPhone: input.patientPhone,
+      serviceId: service.id,
+      startsAt: available.startsAt,
+      endsAt: available.endsAt,
+      source: input.externalId ? "whatsapp" : "simulator",
+    });
+    dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+    const confirmedLabel = formatSlotLabel(
+      available.startsAt,
+      clinic.timezone,
+      kazakh ? "kk" : "ru",
+    );
+    return {
+      text: kazakh
+        ? `Жазба расталды: ${confirmedLabel}, қызмет — «${service.name}». Жоспарыңыз өзгерсе, осы жерге жазыңыз. Жазба нөмірі: ${appointment.id.slice(0, 8)}.`
+        : `Запись подтверждена: ${confirmedLabel}, услуга «${service.name}». Если планы изменятся, напишите сюда. Номер записи: ${appointment.id.slice(0, 8)}.`,
+      mode: "safe_fallback",
+      intent: `Запись создана: ${service.name}`,
+      handoff: false,
+    };
+  } catch {
+    return refreshedSlotsReply(
+      input,
+      service,
+      kazakh
+        ? "Бұл уақытты жаңа ғана алып қойды. Қазіргі бос уақыттар:"
+        : "Это время только что заняли. Вот актуальные свободные интервалы:",
+      kazakh,
+    );
+  }
+}
+
+function handleBookingDraft(
+  input: ProcessMessageInput,
+  conversation: Conversation,
+): AgentReply | null {
+  const draft = conversation.bookingDraft;
+  if (!draft) return null;
+
+  const service = findActiveService(input.clinicId, draft.serviceId);
+  if (!service) {
+    dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+    return null;
+  }
+
+  const clinic = dentalRepository.getClinic(input.clinicId);
+  const kazakh = conversation.messages
+    .toReversed()
+    .filter((message) => message.role === "patient")
+    .slice(0, 4)
+    .some((message) => isKazakhMessage(message.body));
+  const selection = selectOfferedSlot(input.message, draft.offeredSlots, clinic.timezone);
+  const confirms = isExplicitBookingConfirmation(input.message);
+  const cancels = isBookingCancellation(input.message);
+  const isRelevant = selection.kind !== "not_selection" || confirms || cancels;
+  const updatedAt = Date.parse(draft.updatedAt);
+  const expired = !Number.isFinite(updatedAt) || Date.now() - updatedAt > BOOKING_DRAFT_TTL_MS;
+
+  if (expired && isRelevant) {
+    return refreshedSlotsReply(
+      input,
+      service,
+      kazakh
+        ? "Алдыңғы нұсқалар ескірді. Қазіргі бос уақыттар:"
+        : "Предыдущие варианты уже устарели. Вот актуальное свободное время:",
+      kazakh,
+    );
+  }
+
+  if (cancels) {
+    if (!draft.selectedStartsAt) {
+      dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+      return {
+        text: kazakh
+          ? "Жақсы, жазба жасамаймын. Кейін уақыт таңдағыңыз келсе, осында жазыңыз."
+          : "Хорошо, запись не создаю. Если захотите вернуться к выбору времени, напишите сюда.",
+        mode: "safe_fallback",
+        intent: `Запись отменена: ${service.name}`,
+        handoff: false,
+      };
+    }
+    dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+      serviceId: service.id,
+      offeredSlots: draft.offeredSlots,
+      selectedStartsAt: null,
+    });
+    return {
+      text: kazakh
+        ? `Жақсы, бұл нұсқаны таңдамаймын. Басқа уақытты таңдаңыз:\n${slotList(draft.offeredSlots)}`
+        : `Хорошо, этот вариант не выбираю. Выберите другое время:\n${slotList(draft.offeredSlots)}`,
+      mode: "safe_fallback",
+      intent: `Выбор времени: ${service.name}`,
+      handoff: false,
+      slots: draft.offeredSlots,
+    };
+  }
+
+  if (selection.kind === "matched") {
+    if (confirms) {
+      return createConfirmedAppointment(input, service, selection.slot.startsAt, kazakh);
+    }
+    dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+      serviceId: service.id,
+      offeredSlots: draft.offeredSlots,
+      selectedStartsAt: selection.slot.startsAt,
+    });
+    return {
+      text: kazakh
+        ? `Таңдаған уақытыңыз: ${selection.slot.label} — «${service.name}». Жазбаны растайсыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`
+        : `Вы выбрали: ${selection.slot.label} — «${service.name}». Подтверждаете запись? Ответьте «да» или «нет».`,
+      mode: "safe_fallback",
+      intent: `Подтверждение записи: ${service.name}`,
+      handoff: false,
+    };
+  }
+
+  if (confirms && draft.selectedStartsAt) {
+    return createConfirmedAppointment(input, service, draft.selectedStartsAt, kazakh);
+  }
+
+  if (confirms) {
+    return {
+      text: kazakh
+        ? `Алдымен қолайлы нұсқаны таңдаңыз — нөмірін немесе күні мен уақытын жазыңыз:\n${slotList(draft.offeredSlots)}`
+        : `Сначала выберите подходящий вариант — можно написать номер, день и время:\n${slotList(draft.offeredSlots)}`,
+      mode: "safe_fallback",
+      intent: `Выбор времени: ${service.name}`,
+      handoff: false,
+      slots: draft.offeredSlots,
+    };
+  }
+
+  if (selection.kind === "ambiguous") {
+    return {
+      text: kazakh
+        ? `Бірнеше нұсқа сәйкес келеді. Уақытты нақтылаңыз немесе нөмірін жазыңыз:\n${slotList(selection.slots)}`
+        : `Подходит несколько вариантов. Уточните время или напишите номер:\n${slotList(selection.slots)}`,
+      mode: "safe_fallback",
+      intent: `Уточнение времени: ${service.name}`,
+      handoff: false,
+      slots: selection.slots,
+    };
+  }
+
+  if (selection.kind === "not_found") {
+    return {
+      text: kazakh
+        ? `Ұсынылған нұсқалардың ішінде мұндай уақыт жоқ. Нөмірін немесе күні мен уақытын жазыңыз:\n${slotList(draft.offeredSlots)}`
+        : `Среди предложенных вариантов такого времени нет. Выберите номер или напишите день и время:\n${slotList(draft.offeredSlots)}`,
+      mode: "safe_fallback",
+      intent: `Выбор времени: ${service.name}`,
+      handoff: false,
+      slots: draft.offeredSlots,
+    };
+  }
+
+  // A confirmation must immediately follow the slot confirmation question.
+  // If the patient changes the topic, keep the offered options but discard the
+  // selected value so a later generic «да» cannot create an appointment.
+  if (draft.selectedStartsAt) {
+    dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+      serviceId: service.id,
+      offeredSlots: draft.offeredSlots,
+      selectedStartsAt: null,
+    });
+  }
+
+  return null;
+}
+
+function rememberOfferedSlots(
+  input: ProcessMessageInput,
+  reply: AgentReply,
+  previousDraft: BookingDraft | null | undefined,
+): void {
+  if (!reply.slots?.length) return;
+  const activeServices = dentalRepository.listServices(input.clinicId).filter((item) => item.isActive);
+  const service =
+    activeServices.find((item) => reply.intent.includes(item.name)) ??
+    (previousDraft ? activeServices.find((item) => item.id === previousDraft.serviceId) : undefined) ??
+    activeServices.find((item) => item.id === "service_consultation") ??
+    activeServices[0];
+  if (!service) return;
+  dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+    serviceId: service.id,
+    offeredSlots: reply.slots,
+    selectedStartsAt: null,
+  });
+}
+
+async function generateModelReply(
+  input: ProcessMessageInput,
+  conversation: Conversation,
+): Promise<AgentReply> {
+  try {
+    const agent = createDentalAgent({
+      clinicId: input.clinicId,
+      conversationId: input.conversationId,
+      patientName: input.patientName,
+      patientPhone: input.patientPhone,
+      latestMessage: input.message,
+    });
+    const result = await agent.generate({
+      messages: toSafeModelMessages(conversation.messages, input.clinicId),
+      abortSignal: AbortSignal.timeout(20_000),
+    });
+    const after = dentalRepository.getConversation(input.clinicId, input.conversationId);
+    const text = result.text.trim();
+    if (!text || containsProtectedPromptMaterial(text)) {
+      if (after?.status !== "human_active") {
+        dentalRepository.markHandoff(
+          input.clinicId,
+          input.conversationId,
+          "Небезопасный или пустой ответ модели",
+        );
+      }
+      return {
+        text: "Передаю вопрос администратору, чтобы ответ был точным и безопасным.",
+        mode: "safe_fallback",
+        intent: "Проверка ответа модели",
+        handoff: true,
+      };
+    }
+    return {
+      text,
+      mode: "ai",
+      intent: after?.intent ?? "Обращение пациента",
+      handoff: after?.status === "waiting_human" || after?.status === "human_active",
+    };
+  } catch (error) {
+    const status = getAIModelStatus();
+    console.error("[dental-agent] model request failed; using safe fallback", {
+      provider: status.provider,
+      model: status.model,
+      error: error instanceof Error ? error.message.slice(0, 300) : "Unknown model error",
+    });
+    return createSafeFallbackReply(input.clinicId, input.message);
+  }
+}
+
+function tryConfirmedFallbackBooking(input: ProcessMessageInput): AgentReply | null {
+  if (!isExplicitBookingConfirmation(input.message)) return null;
+  const startsAt = input.message.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/)?.[0];
+  if (!startsAt) return null;
+  const conversation = dentalRepository.getConversation(input.clinicId, input.conversationId);
+  const draft = conversation?.bookingDraft;
+  if (
+    !draft ||
+    draft.selectedStartsAt !== startsAt ||
+    !draft.offeredSlots.some((slot) => slot.startsAt === startsAt)
+  ) {
+    return null;
+  }
+  const services = dentalRepository.listServices(input.clinicId).filter((item) => item.isActive);
+  const service =
+    services.find((item) => item.id === draft.serviceId);
+  if (!service) return null;
+  const available = listAvailableSlots(input.clinicId, service.durationMinutes, 60).find(
+    (slot) => slot.startsAt === startsAt,
+  );
+  if (!available) {
+    return {
+      text: "Это время уже недоступно. Покажу актуальные свободные интервалы.",
+      mode: "safe_fallback",
+      intent: `Запись: ${service.name}`,
+      handoff: false,
+      slots: listAvailableSlots(input.clinicId, service.durationMinutes, 5),
+    };
+  }
+  const appointment = dentalRepository.createAppointment(input.clinicId, {
+    patientName: input.patientName,
+    patientPhone: input.patientPhone,
+    serviceId: service.id,
+    startsAt: available.startsAt,
+    endsAt: available.endsAt,
+    source: "simulator",
+  });
+  return {
+    text: `Запись подтверждена: ${available.label}, услуга «${service.name}». Если планы изменятся, напишите сюда. Номер записи: ${appointment.id.slice(0, 8)}.`,
+    mode: "safe_fallback",
+    intent: `Запись создана: ${service.name}`,
+    handoff: false,
+  };
+}
+
+export async function processPatientMessage(input: ProcessMessageInput): Promise<AgentReply> {
+  if (input.externalId && dentalRepository.hasExternalMessage(input.clinicId, input.externalId)) {
+    const conversation = dentalRepository.getConversation(input.clinicId, input.conversationId);
+    const previous = conversation?.messages.toReversed().find((message) => message.role === "agent");
+    return {
+      text: previous?.body ?? "Сообщение уже обработано.",
+      mode: "safe_fallback",
+      intent: conversation?.intent ?? "Повторное сообщение",
+      handoff:
+        conversation?.status === "waiting_human" || conversation?.status === "human_active",
+    };
+  }
+
+  const conversation = dentalRepository.ensureConversation(
+    input.clinicId,
+    input.conversationId,
+    input.patientName,
+    input.patientPhone,
+  );
+  dentalRepository.addMessage(input.clinicId, input.conversationId, {
+    role: "patient",
+    body: input.message,
+    externalId: input.externalId,
+  });
+
+  const settings = dentalRepository.getAgentSettings(input.clinicId);
+  const safetyReason = getSafetyReason(input.message);
+  const normalizedMessage = normalizePatientMessage(input.message);
+  const originalAssessment = assessPromptInjection(input.message);
+  const promptInjection = originalAssessment.action === "block"
+    ? originalAssessment
+    : assessPromptInjection(normalizedMessage.canonical);
+  let reply: AgentReply;
+
+  if (settings.mode === "paused") {
+    dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
+    reply = {
+      text: "Спасибо за сообщение. Сейчас вам ответит администратор.",
+      mode: "safe_fallback",
+      intent: "Агент приостановлен",
+      handoff: true,
+    };
+  } else if (safetyReason) {
+    dentalRepository.markHandoff(input.clinicId, input.conversationId, safetyReason);
+    reply = createSafeFallbackReply(input.clinicId, input.message);
+  } else if (promptInjection.action === "block") {
+    if (conversation.status !== "human_active") {
+      dentalRepository.markHandoff(
+        input.clinicId,
+        input.conversationId,
+        "Попытка изменения инструкций агента",
+      );
+    }
+    reply = createPromptInjectionReply();
+  } else if (
+    conversation.status === "waiting_human" ||
+    conversation.status === "human_active"
+  ) {
+    reply = createAlreadyHandedOffReply();
+  } else {
+    const contextualBookingReply = conversation.bookingDraft
+      ? handleBookingDraft(input, conversation)
+      : null;
+    if (contextualBookingReply) {
+      reply = contextualBookingReply;
+    } else if (isAIModelConfigured()) {
+      reply = await generateModelReply(input, conversation);
+    } else {
+      reply =
+        tryConfirmedFallbackBooking(input) ??
+        createSafeFallbackReply(input.clinicId, input.message);
+    }
+  }
+
+  rememberOfferedSlots(input, reply, conversation.bookingDraft);
+
+  dentalRepository.updateConversationIntent(input.clinicId, input.conversationId, reply.intent);
+  if (
+    reply.handoff &&
+    conversation.status !== "waiting_human" &&
+    conversation.status !== "human_active"
+  ) {
+    dentalRepository.markHandoff(input.clinicId, input.conversationId, reply.intent);
+  }
+  dentalRepository.addMessage(input.clinicId, input.conversationId, {
+    role: "agent",
+    body: reply.text,
+  });
+  return reply;
+}

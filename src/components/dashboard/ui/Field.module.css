@@ -1,0 +1,181 @@
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.hint {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.error {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-danger);
+}
+
+.control {
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  font-size: 16px;
+  line-height: 1.4;
+  transition:
+    border-color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.control:hover:not(:disabled) {
+  border-color: #9aaba7;
+}
+
+.control:disabled {
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.select {
+  appearance: none;
+  padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23566b66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  cursor: pointer;
+}
+
+.textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  position: relative;
+  min-height: var(--tap-target);
+  cursor: pointer;
+}
+
+.switchText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switchLabel {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.switchDescription {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.switchInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.track {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background-color: var(--color-surface-muted);
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: var(--color-surface);
+  box-shadow: 0 1px 2px rgba(20, 33, 30, 0.25);
+  transition: transform 140ms ease-out;
+}
+
+.switchInput:checked ~ .track {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.switchInput:checked ~ .track .thumb {
+  transform: translateX(18px);
+}
+
+.switchInput:focus-visible ~ .track {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.switchInput:disabled ~ .track {
+  opacity: 0.55;
+}
+
+.radioRow,
+.radioRowChecked {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--tap-target);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.radioRow:hover {
+  background-color: var(--color-surface-muted);
+}
+
+.radioRowChecked {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.radioRowDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.radioInput {
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.radioText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}

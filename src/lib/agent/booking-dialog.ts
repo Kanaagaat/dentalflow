@@ -1,0 +1,288 @@
+import type { AvailableSlot } from "@/lib/domain-types";
+import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
+
+const WEEKDAY_ALIASES: Array<{ day: number; aliases: string[] }> = [
+  { day: 0, aliases: ["вс", "вск", "воскресенье", "воскресенья", "жс", "жексенби"] },
+  { day: 1, aliases: ["пн", "пон", "понедельник", "понедельника", "дс", "дуйсенби"] },
+  { day: 2, aliases: ["вт", "вторник", "вторника", "сс", "сейсенби"] },
+  { day: 3, aliases: ["ср", "среда", "среду", "среды", "сарсенби"] },
+  { day: 4, aliases: ["чт", "четверг", "четверга", "бс", "бейсенби"] },
+  { day: 5, aliases: ["пт", "пятница", "пятницу", "пятницы", "жм", "жума"] },
+  { day: 6, aliases: ["сб", "суб", "суббота", "субботу", "субботы", "сенби"] },
+];
+
+const MONTH_ALIASES: Record<string, number> = {
+  янв: 1,
+  январь: 1,
+  января: 1,
+  фев: 2,
+  февраль: 2,
+  февраля: 2,
+  мар: 3,
+  март: 3,
+  марта: 3,
+  апр: 4,
+  апрель: 4,
+  апреля: 4,
+  май: 5,
+  мая: 5,
+  июн: 6,
+  июнь: 6,
+  июня: 6,
+  июл: 7,
+  июль: 7,
+  июля: 7,
+  авг: 8,
+  август: 8,
+  августа: 8,
+  сен: 9,
+  сент: 9,
+  сентябрь: 9,
+  сентября: 9,
+  окт: 10,
+  октябрь: 10,
+  октября: 10,
+  ноя: 11,
+  ноябрь: 11,
+  ноября: 11,
+  дек: 12,
+  декабрь: 12,
+  декабря: 12,
+  кантар: 1,
+  акпан: 2,
+  наурыз: 3,
+  сауир: 4,
+  мамыр: 5,
+  маусым: 6,
+  шилде: 7,
+  тамыз: 8,
+  кыркуйек: 9,
+  казан: 10,
+  караша: 11,
+  желтоксан: 12,
+};
+
+const ORDINALS: Record<string, number> = {
+  первый: 0,
+  первую: 0,
+  первое: 0,
+  второй: 1,
+  вторую: 1,
+  второе: 1,
+  третий: 2,
+  третью: 2,
+  третье: 2,
+  четвертый: 3,
+  четвертую: 3,
+  четвертое: 3,
+  пятый: 4,
+  пятую: 4,
+  пятое: 4,
+  биринши: 0,
+  екинши: 1,
+  ушинши: 2,
+  тортинши: 3,
+  бесинши: 4,
+};
+
+export type SlotSelectionResult =
+  | { kind: "matched"; slot: AvailableSlot }
+  | { kind: "ambiguous"; slots: AvailableSlot[] }
+  | { kind: "not_found" }
+  | { kind: "not_selection" };
+
+interface LocalSlotParts {
+  dateKey: string;
+  day: number;
+  month: number;
+  weekday: number;
+  time: string;
+}
+
+function normalize(value: string): string {
+  const vocabulary = [
+    ...WEEKDAY_ALIASES.flatMap((entry) => entry.aliases),
+    ...Object.keys(MONTH_ALIASES),
+    ...Object.keys(ORDINALS),
+    "сегодня",
+    "завтра",
+    "послезавтра",
+    "бугин",
+    "ертен",
+    "бурсигуни",
+  ];
+  return normalizePatientMessage(value, vocabulary).canonical
+    .replace(/[,;]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function localDateKey(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
+}
+
+function localSlotParts(slot: AvailableSlot, timeZone: string): LocalSlotParts {
+  const date = new Date(slot.startsAt);
+  const dateKey = localDateKey(date, timeZone);
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const timeParts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const timeValue = Object.fromEntries(timeParts.map((part) => [part.type, part.value]));
+  return {
+    dateKey: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+    day,
+    month,
+    weekday: new Date(Date.UTC(year, month - 1, day, 12)).getUTCDay(),
+    time: `${timeValue.hour}:${timeValue.minute}`,
+  };
+}
+
+function wordTokens(value: string): string[] {
+  return value.replace(/[^\p{L}\p{N}:.\/-]/gu, " ").split(/\s+/u).filter(Boolean);
+}
+
+function extractWeekday(tokens: string[]): number | null {
+  for (const entry of WEEKDAY_ALIASES) {
+    if (entry.aliases.some((alias) => tokens.includes(alias))) return entry.day;
+  }
+  return null;
+}
+
+function extractTime(
+  value: string,
+  tokens: string[],
+  hasDayCriterion: boolean,
+): string | null {
+  const withMinutes = value.match(/(?:^|\D)([01]?\d|2[0-3])[:.]([0-5]\d)(?=\D|$)/u);
+  if (withMinutes) {
+    return `${String(Number(withMinutes[1])).padStart(2, "0")}:${withMinutes[2]}`;
+  }
+  const afterPreposition = value.match(
+    /(?:^|\s)(?:в|к|сагат)\s*([01]?\d|2[0-3])(?:\s*(?:ч|час|часа|часов))?(?:-?(?:де|да|те|та|ге|ке))?(?=\s|$)/u,
+  );
+  if (afterPreposition) {
+    return `${String(Number(afterPreposition[1])).padStart(2, "0")}:00`;
+  }
+  const kazakhPostposition = value.match(
+    /(?:^|\s)([01]?\d|2[0-3])\s*-?\s*(?:де|да|те|та|ге|ке)(?=\s|$)/u,
+  );
+  if (kazakhPostposition) {
+    return `${String(Number(kazakhPostposition[1])).padStart(2, "0")}:00`;
+  }
+  if (hasDayCriterion) {
+    const standaloneHours = tokens
+      .filter((token) => /^\d{1,2}$/u.test(token))
+      .map(Number)
+      .filter((hour) => hour >= 0 && hour <= 23);
+    const hour = standaloneHours.at(-1);
+    if (hour !== undefined) return `${String(hour).padStart(2, "0")}:00`;
+  }
+  return null;
+}
+
+function indexFromMessage(value: string): { index: number; explicit: boolean } | null {
+  for (const [word, index] of Object.entries(ORDINALS)) {
+    if (value === word || value === `${word} вариант`) return { index, explicit: true };
+  }
+  const numeric = value.match(
+    /^(?:(вариант|номер|№)\s*)?(\d{1,2})(?:\s*-?\s*(?:й|ый|ой))?$/u,
+  );
+  if (!numeric) return null;
+  return { index: Number(numeric[2]) - 1, explicit: Boolean(numeric[1]) };
+}
+
+function relativeDateKey(value: string, timeZone: string, now: Date): string | null {
+  if (!/(?:^|\s)(?:сегодня|завтра|послезавтра|бугин|ертен|бурсигуни)(?=\s|$)/u.test(value)) return null;
+  const offset = value.includes("послезавтра") || value.includes("бурсигуни")
+    ? 2
+    : value.includes("завтра") || value.includes("ертен")
+      ? 1
+      : 0;
+  const target = new Date(now);
+  target.setUTCDate(target.getUTCDate() + offset);
+  return localDateKey(target, timeZone);
+}
+
+function textualDate(value: string): { day: number; month: number } | null {
+  const match = value.match(/(?:^|\s)(\d{1,2})\s+([\p{L}]+)(?=\s|$)/u);
+  if (!match) return null;
+  const month = MONTH_ALIASES[match[2]];
+  return month ? { day: Number(match[1]), month } : null;
+}
+
+function numericDate(value: string): { day: number; month: number } | null {
+  const match = value.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})(?:[./-]\d{2,4})?(?=\s|$)/u);
+  return match ? { day: Number(match[1]), month: Number(match[2]) } : null;
+}
+
+export function selectOfferedSlot(
+  message: string,
+  slots: AvailableSlot[],
+  timeZone: string,
+  now = new Date(),
+): SlotSelectionResult {
+  if (slots.length === 0) return { kind: "not_found" };
+  const value = normalize(message);
+  const tokens = wordTokens(value);
+
+  const exactIso = slots.find((slot) => value.includes(slot.startsAt.toLocaleLowerCase()));
+  if (exactIso) return { kind: "matched", slot: exactIso };
+
+  const exactLabel = slots.find((slot) => value === normalize(slot.label));
+  if (exactLabel) return { kind: "matched", slot: exactLabel };
+
+  const indexSelection = indexFromMessage(value);
+  if (indexSelection && slots[indexSelection.index]) {
+    return { kind: "matched", slot: slots[indexSelection.index] };
+  }
+  if (indexSelection?.explicit) return { kind: "not_found" };
+
+  const weekday = extractWeekday(tokens);
+  const relativeDate = relativeDateKey(value, timeZone, now);
+  const writtenDate = textualDate(value) ?? numericDate(value);
+  const hasDayCriterion = weekday !== null || relativeDate !== null || writtenDate !== null;
+  const time = extractTime(value, tokens, hasDayCriterion);
+
+  if (!hasDayCriterion && !time) {
+    if (indexSelection) return { kind: "not_found" };
+    return { kind: "not_selection" };
+  }
+
+  const matches = slots.filter((slot) => {
+    const parts = localSlotParts(slot, timeZone);
+    if (weekday !== null && parts.weekday !== weekday) return false;
+    if (relativeDate !== null && parts.dateKey !== relativeDate) return false;
+    if (writtenDate && (parts.day !== writtenDate.day || parts.month !== writtenDate.month)) {
+      return false;
+    }
+    return !time || parts.time === time;
+  });
+
+  if (matches.length === 1) return { kind: "matched", slot: matches[0] };
+  if (matches.length > 1) return { kind: "ambiguous", slots: matches };
+  return { kind: "not_found" };
+}
+
+export function isExplicitBookingConfirmation(message: string): boolean {
+  const value = normalize(message);
+  if (/(?:^|\s)(?:нет|не\s+надо|не\s+записывайте|отмена|передумал\p{L}*|жок|керек\s+емес)(?=\s|$)/u.test(value)) {
+    return false;
+  }
+  return /(?:^|\s)(?:да|ага|ок|окей|подтверждаю|согласен|согласна|давайте|подходит|беру|верно|запишите|записывайте|иа|ия|келисемин|жарайды|болады|жазыныз)(?=\s|$)/u.test(value);
+}
+
+export function isBookingCancellation(message: string): boolean {
+  const value = normalize(message);
+  return /(?:^|\s)(?:нет|не\s+подходит|другой|другое|отмена|отменить|передумал\p{L}*|жок|болмайды|баска|керек\s+емес)(?=\s|$)/u.test(value);
+}

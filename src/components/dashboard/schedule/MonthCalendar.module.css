@@ -1,0 +1,134 @@
+.calendar {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.monthName {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.grid {
+  display: grid;
+  gap: 4px;
+}
+
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.weekday {
+  padding-bottom: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.cell {
+  min-width: 0;
+}
+
+.day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: var(--space-1) 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+
+.day:hover {
+  border-color: var(--color-border-strong);
+}
+
+.dayNumber {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.dayOtherMonth {
+  background-color: transparent;
+}
+
+.dayOtherMonth .dayNumber {
+  color: var(--color-text-subtle);
+}
+
+.dayOff .dayNumber {
+  color: var(--color-text-subtle);
+  text-decoration: line-through;
+}
+
+.dayToday {
+  border-color: var(--color-border-strong);
+  font-weight: 600;
+}
+
+.daySelected {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.daySelected .dayNumber,
+.daySelected .count {
+  color: var(--color-on-accent);
+}
+
+.marks {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 14px;
+}
+
+.count {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent-strong);
+}
+
+.block {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: var(--color-warning);
+}
+
+.daySelected .block {
+  background-color: var(--color-on-accent);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.legend {
+  max-width: 60ch;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}

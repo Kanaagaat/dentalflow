@@ -1,0 +1,294 @@
+.viewToggle {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-muted);
+}
+
+.toggle,
+.toggleActive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--tap-target);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background-color: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.toggle {
+  color: var(--color-text-muted);
+}
+
+.toggle:hover {
+  color: var(--color-text);
+}
+
+.toggleActive {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.layout {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.records {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.recordsTitle {
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.table th {
+  padding: 0 var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: var(--space-3) var(--space-3) var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.when,
+.phone {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.note {
+  color: var(--color-text);
+}
+
+.noteEmpty {
+  color: var(--color-text-subtle);
+}
+
+.noteDisplay,
+.noteEditor {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 180px;
+}
+
+.noteEditButton {
+  min-height: var(--tap-target);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.noteEditButton:hover {
+  text-decoration: underline;
+}
+
+.noteInput {
+  width: min(300px, 100%);
+  min-height: 82px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.noteActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.noteError {
+  color: var(--color-danger);
+  font-size: 13px;
+}
+
+.list {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.dayGroup {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dayHeading {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cards {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.cardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cardTime {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent-strong);
+}
+
+.cardName {
+  font-weight: 500;
+}
+
+.cardFacts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.cardFact {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-3);
+  font-size: 14px;
+}
+
+.cardFact dt {
+  color: var(--color-text-muted);
+}
+
+.cardFact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 900px) {
+  .cards {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  }
+}
+
+@media (min-width: 700px) {
+  .calendarSlot {
+    max-width: 380px;
+  }
+}
+
+/* На узких экранах таблица превращается в карточки.
+   Заголовки остаются в дереве доступности, поэтому скрыты клипом, а не display:none. */
+@media (max-width: 767px) {
+  .tableWrap {
+    overflow-x: visible;
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tr {
+    margin-bottom: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+
+  .table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .table td {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: 3px 0;
+    border-bottom: none;
+    font-size: 14px;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: var(--color-text-muted);
+  }
+
+  .when,
+  .phone {
+    white-space: normal;
+  }
+
+  .noteDisplay,
+  .noteEditor {
+    min-width: 0;
+  }
+}

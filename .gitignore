@@ -1,0 +1,21 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+.DS_Store
+coverage
+*.tsbuildinfo
+
+.gstack/
+.vercel
+
+# Local agent context and implementation notes
+CLAUDE.md
+CLAUDE_TASK.md
+memory/

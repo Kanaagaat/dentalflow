@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
+import { processPatientMessage } from "@/lib/agent/process-message";
+import { listAvailableSlots } from "@/lib/booking/slots";
+import { dentalRepository } from "@/lib/data/repository";
+import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+
+beforeEach(() => {
+  globalThis.dentalFlowStore = undefined;
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.AI_GATEWAY_API_KEY;
+  delete process.env.VERCEL_OIDC_TOKEN;
+});
+
+test("агент не предлагает занятый интервал", () => {
+  const occupied = dentalRepository.listAppointments(DEMO_CLINIC_ID)[0];
+  const slots = listAvailableSlots(DEMO_CLINIC_ID, 60, 60);
+  assert.equal(slots.some((slot) => slot.startsAt === occupied.startsAt), false);
+});
+
+test("репозиторий блокирует двойную запись", () => {
+  const occupied = dentalRepository.listAppointments(DEMO_CLINIC_ID)[0];
+  assert.throws(
+    () =>
+      dentalRepository.createAppointment(DEMO_CLINIC_ID, {
+        patientName: "Тест",
+        patientPhone: "+70000000000",
+        serviceId: "service_therapy",
+        startsAt: occupied.startsAt,
+        endsAt: occupied.endsAt,
+        source: "simulator",
+      }),
+    /уже занято/,
+  );
+});
+
+test("срочное сообщение передаётся человеку без медицинского совета", async () => {
+  const reply = await processPatientMessage({
+    clinicId: DEMO_CLINIC_ID,
+    conversationId: "test_emergency",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Сильно болит зуб и опухла щека, что делать?",
+  });
+  assert.equal(reply.handoff, true);
+  assert.match(reply.text, /администратор/);
+  assert.equal(
+    dentalRepository.getConversation(DEMO_CLINIC_ID, "test_emergency")?.status,
+    "waiting_human",
+  );
+});
+
+test("неактивная услуга возвращает только утверждённый контакт", () => {
+  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "Вы ставите брекеты?");
+  assert.equal(reply.handoff, false);
+  assert.match(reply.text, /не оказываем/);
+  assert.match(reply.text, /\+7 700 111 22 33/);
+});
+
+test("подтверждённый слот создаёт запись", async () => {
+  const first = await processPatientMessage({
+    clinicId: DEMO_CLINIC_ID,
+    conversationId: "test_booking",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться на лечение кариеса",
+  });
+  const slot = first.slots?.[0];
+  assert.ok(slot);
+  const second = await processPatientMessage({
+    clinicId: DEMO_CLINIC_ID,
+    conversationId: "test_booking",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: `Да, запишите меня на ${slot.startsAt}`,
+  });
+  assert.match(second.text, /Запись подтверждена/);
+  assert.equal(
+    dentalRepository
+      .listAppointments(DEMO_CLINIC_ID)
+      .some((appointment) => appointment.startsAt === slot.startsAt),
+    true,
+  );
+});

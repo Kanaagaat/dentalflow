@@ -1,0 +1,167 @@
+export type Language = "ru" | "en" | "kk"
+
+export type PriceType = "fixed" | "range"
+
+export interface ServicePrice {
+  type: PriceType
+  amount: number | null
+  minAmount: number | null
+  maxAmount: number | null
+  currency: string
+}
+
+export interface ServiceReferral {
+  specialistName: string
+  phone: string
+  message: string
+}
+
+export interface Service {
+  id: string
+  name: string
+  description: string
+  /** Внутренняя инструкция модели; пациенту дословно не показывается. */
+  agentNotes?: string
+  isActive: boolean
+  price: ServicePrice
+  durationMinutes: number
+  referral: ServiceReferral | null
+  updatedAt: string
+}
+
+export type ServiceInput = Omit<Service, "id" | "updatedAt">
+
+/** ISO-8601: 1 — понедельник, 7 — воскресенье. */
+export type Weekday = 1 | 2 | 3 | 4 | 5 | 6 | 7
+
+export interface TimeRange {
+  /** "09:00" */
+  start: string
+  /** "18:00" */
+  end: string
+}
+
+export interface AvailabilityRule {
+  weekday: Weekday
+  isWorkingDay: boolean
+  intervals: TimeRange[]
+  breaks: TimeRange[]
+}
+
+export type ExceptionType = "day_off" | "time_block" | "extra_hours"
+
+export interface AvailabilityException {
+  id: string
+  /** "2026-09-10" */
+  date: string
+  type: ExceptionType
+  /** null — исключение на весь день */
+  range: TimeRange | null
+  reason: string
+}
+
+export type AvailabilityExceptionInput = Omit<AvailabilityException, "id">
+
+export interface Schedule {
+  rules: AvailabilityRule[]
+  exceptions: AvailabilityException[]
+}
+
+export type AppointmentStatus = "confirmed" | "pending" | "cancelled"
+
+export type AppointmentSource = "agent" | "manual"
+
+export interface Appointment {
+  id: string
+  patientName: string
+  patientPhone: string
+  serviceId: string
+  serviceName: string
+  start: string
+  end: string
+  status: AppointmentStatus
+  source: AppointmentSource
+  /** Внутренняя заметка администратора о записи. */
+  notes?: string | null
+  reminderStatus?: "pending" | "sent" | "disabled"
+}
+
+export interface VacationPeriod {
+  id: string
+  startDate: string
+  endDate: string
+  reason: string
+}
+
+export interface ReminderSettings {
+  enabled: boolean
+  leadHours: 1 | 2
+}
+
+export type ConversationStatus =
+  | "new"
+  | "agent_active"
+  | "needs_human"
+  | "human_active"
+  | "resolved"
+  | "lost"
+
+export type HandoffReason =
+  | "patient_request"
+  | "low_confidence"
+  | "emergency"
+  | "unresolved_timeout"
+  | "booking_conflict"
+
+export interface ConversationSummary {
+  id: string
+  patientName: string
+  patientPhone: string
+  status: ConversationStatus
+  handoffReason: HandoffReason | null
+  lastMessageAt: string
+  lastMessagePreview: string
+  /** Сколько минут диалог ждет ответа человека; null — не ждет. */
+  waitingMinutes: number | null
+}
+
+export type MessageSender = "patient" | "agent" | "staff" | "system"
+
+export interface Message {
+  id: string
+  sender: MessageSender
+  text: string
+  sentAt: string
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: Message[]
+}
+
+export type AgentMode = "draft" | "auto"
+
+export type AgentTone = "friendly" | "neutral" | "formal"
+
+export interface AgentSettings {
+  mode: AgentMode
+  tone: AgentTone
+  language: Language
+  greetingText: string
+  emergencyText: string
+  updatedAt: string
+}
+
+export type AgentSettingsInput = Omit<AgentSettings, "updatedAt">
+
+export interface Overview {
+  newConversationsCount: number
+  lostConversationsCount: number
+  handoffQueueCount: number
+  upcomingAppointments: Appointment[]
+  handoffQueue: ConversationSummary[]
+  newConversations: ConversationSummary[]
+}
+
+export interface ApiError {
+  error: string
+}
