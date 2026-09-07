@@ -83,6 +83,9 @@ export interface Message {
   body: string;
   createdAt: string;
   externalId?: string;
+  /** Provider message ID this agent reply was generated for. */
+  replyToExternalId?: string;
+  replyDeliveredAt?: string;
 }
 
 export interface BookingDraft {
@@ -130,6 +133,8 @@ export interface AgentReply {
   intent: string;
   handoff: boolean;
   slots?: AvailableSlot[];
+  /** A provider retry that was already processed by this repository instance. */
+  duplicate?: boolean;
 }
 
 export interface DashboardSummary {

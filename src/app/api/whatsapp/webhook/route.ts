@@ -4,9 +4,13 @@ import { dentalRepository } from "@/lib/data/repository";
 import { DEMO_CLINIC_ID } from "@/lib/data/seed";
 import {
   extractTextMessages,
+  getWhatsAppRuntimeStatus,
+  isRetryableWhatsAppFailure,
   sendWhatsAppText,
+  shouldDeliverWhatsAppReply,
   verifyMetaSignature,
 } from "@/lib/whatsapp/meta";
+import { runWhatsAppSingleFlight } from "@/lib/whatsapp/single-flight";
 
 export const runtime = "nodejs";
 
@@ -41,22 +45,74 @@ export async function POST(request: Request) {
 
   const incoming = extractTextMessages(payload);
   const settings = dentalRepository.getAgentSettings(DEMO_CLINIC_ID);
-  const results = [];
+  const runtimeStatus = getWhatsAppRuntimeStatus(settings.mode);
+  let processed = 0;
+  let hasRetryableDeliveryFailure = false;
   for (const message of incoming) {
-    const reply = await processPatientMessage({
-      clinicId: DEMO_CLINIC_ID,
-      conversationId: `wa_${message.from}`,
-      patientName: message.patientName,
-      patientPhone: message.from,
-      message: message.body,
-      externalId: message.externalId,
-    });
-    const delivery =
-      settings.mode === "automatic"
-        ? await sendWhatsAppText(message.from, reply.text, message.phoneNumberId)
-        : { sent: false, reason: `Agent mode: ${settings.mode}` };
-    results.push({ externalId: message.externalId, reply, delivery });
+    const flight = await runWhatsAppSingleFlight(
+      `${DEMO_CLINIC_ID}:${message.externalId}`,
+      async () => {
+        const reply = await processPatientMessage({
+          clinicId: DEMO_CLINIC_ID,
+          conversationId: `wa_${message.from}`,
+          patientName: message.patientName,
+          patientPhone: message.from,
+          message: message.body,
+          externalId: message.externalId,
+        });
+        const alreadyDelivered = dentalRepository.hasDeliveredExternalReply(
+          DEMO_CLINIC_ID,
+          message.externalId,
+        );
+        const shouldSend = shouldDeliverWhatsAppReply(
+          runtimeStatus.mode,
+          alreadyDelivered,
+        );
+        const delivery = shouldSend
+          ? await sendWhatsAppText(message.from, reply.text, message.phoneNumberId)
+          : {
+              sent: false as const,
+              reason: alreadyDelivered
+                ? "Reply already delivered"
+                : `Agent mode: ${runtimeStatus.mode}`,
+            };
+        if (delivery.sent) {
+          dentalRepository.markExternalReplyDelivered(
+            DEMO_CLINIC_ID,
+            message.externalId,
+          );
+        }
+        const retryableFailure =
+          shouldSend && !delivery.sent && isRetryableWhatsAppFailure(delivery);
+        if (shouldSend && !delivery.sent) {
+          console.error("[whatsapp-webhook] reply was not delivered", {
+            mode: runtimeStatus.mode,
+            reason: delivery.reason,
+            metaCode: "metaCode" in delivery ? delivery.metaCode : null,
+            metaSubcode: "metaSubcode" in delivery ? delivery.metaSubcode : null,
+          });
+        }
+        return { retryableFailure };
+      },
+    );
+    processed += 1;
+    if (flight.value.retryableFailure) {
+      hasRetryableDeliveryFailure = true;
+    }
   }
 
-  return NextResponse.json({ ok: true, processed: results.length, results });
+  console.info("[whatsapp-webhook] event processed", {
+    incomingTextMessages: incoming.length,
+    automatic: runtimeStatus.mode === "automatic",
+    configured: runtimeStatus.configured,
+  });
+
+  return NextResponse.json(
+    {
+      ok: !hasRetryableDeliveryFailure,
+      processed,
+      mode: runtimeStatus.mode,
+    },
+    { status: hasRetryableDeliveryFailure ? 503 : 200 },
+  );
 }

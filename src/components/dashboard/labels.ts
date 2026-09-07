@@ -86,6 +86,7 @@ export const EXCEPTION_TYPE_LABEL: Record<ExceptionType, string> = {
 export const AGENT_MODE_LABEL: Record<AgentMode, string> = {
   draft: "Черновики",
   auto: "Автоответы",
+  paused: "Пауза",
 }
 
 export const AGENT_TONE_LABEL: Record<AgentTone, string> = {

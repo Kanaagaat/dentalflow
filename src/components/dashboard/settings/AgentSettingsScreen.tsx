@@ -187,10 +187,22 @@ export function AgentSettingsScreen() {
                 label="Автоответы"
                 description="Агент сам отвечает про услуги, цены, адрес и свободное время."
               />
+              <RadioOption
+                name="agent-mode"
+                value="paused"
+                checked={draft.mode === "paused"}
+                onChange={(value) => update({ mode: value as AgentMode })}
+                label="Пауза"
+                description="Агент сохраняет обращения, но не отправляет ответы."
+              />
             </fieldset>
             <p className={styles.note}>
-              В обоих режимах медицинские вопросы, экстренные формулировки и просьбы
+              Во всех режимах медицинские вопросы, экстренные формулировки и просьбы
               позвать человека всегда передаются администратору.
+            </p>
+            <p className={styles.note}>
+              Пока не подключена общая база, глобальная аварийная остановка на Vercel
+              выполняется через переменную AGENT_DEFAULT_MODE=paused и новый deployment.
             </p>
           </Panel>
 

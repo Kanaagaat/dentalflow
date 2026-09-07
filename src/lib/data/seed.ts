@@ -7,6 +7,7 @@ import type {
   Conversation,
   DentalService,
 } from "@/lib/domain-types";
+import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
 
 export const DEMO_CLINIC_ID = "clinic_demo";
 
@@ -260,8 +261,7 @@ export function createSeedData(): SeedData {
     },
   ];
 
-  const defaultAgentMode: AgentSettings["mode"] =
-    process.env.AGENT_DEFAULT_MODE === "automatic" ? "automatic" : "draft";
+  const defaultAgentMode: AgentSettings["mode"] = getConfiguredAgentMode() ?? "draft";
 
   const agentSettings: AgentSettings = {
     clinicId: clinic.id,

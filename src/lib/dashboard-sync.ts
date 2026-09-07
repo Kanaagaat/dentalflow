@@ -107,7 +107,7 @@ export function deleteSyncedDashboardException(id: string) {
 
 export function syncDashboardSettings(settings: DashboardAgentSettings): AgentSettings {
   return dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, {
-    mode: settings.mode === "auto" ? "automatic" : "draft",
+    mode: settings.mode === "auto" ? "automatic" : settings.mode,
     language: settings.language,
     tone: settings.tone === "friendly" ? "warm" : settings.tone,
     greeting: settings.greetingText,

@@ -138,7 +138,7 @@ export interface ConversationDetail extends ConversationSummary {
   messages: Message[]
 }
 
-export type AgentMode = "draft" | "auto"
+export type AgentMode = "draft" | "auto" | "paused"
 
 export type AgentTone = "friendly" | "neutral" | "formal"
 

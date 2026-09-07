@@ -451,13 +451,17 @@ function tryConfirmedFallbackBooking(input: ProcessMessageInput): AgentReply | n
 export async function processPatientMessage(input: ProcessMessageInput): Promise<AgentReply> {
   if (input.externalId && dentalRepository.hasExternalMessage(input.clinicId, input.externalId)) {
     const conversation = dentalRepository.getConversation(input.clinicId, input.conversationId);
-    const previous = conversation?.messages.toReversed().find((message) => message.role === "agent");
+    const previous = conversation?.messages.find(
+      (message) =>
+        message.role === "agent" && message.replyToExternalId === input.externalId,
+    );
     return {
       text: previous?.body ?? "Сообщение уже обработано.",
       mode: "safe_fallback",
       intent: conversation?.intent ?? "Повторное сообщение",
       handoff:
         conversation?.status === "waiting_human" || conversation?.status === "human_active",
+      duplicate: true,
     };
   }
 
@@ -535,6 +539,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
   dentalRepository.addMessage(input.clinicId, input.conversationId, {
     role: "agent",
     body: reply.text,
+    replyToExternalId: input.externalId,
   });
   return reply;
 }

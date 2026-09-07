@@ -260,6 +260,34 @@ export class DemoDentalRepository {
     );
   }
 
+  hasDeliveredExternalReply(clinicId: string, externalId: string): boolean {
+    return state().conversations.some(
+      (conversation) =>
+        conversation.clinicId === clinicId &&
+        conversation.messages.some(
+          (message) =>
+            message.externalId === externalId && Boolean(message.replyDeliveredAt),
+        ),
+    );
+  }
+
+  markExternalReplyDelivered(
+    clinicId: string,
+    externalId: string,
+    deliveredAt = new Date().toISOString(),
+  ): boolean {
+    for (const conversation of state().conversations) {
+      if (conversation.clinicId !== clinicId) continue;
+      const message = conversation.messages.find(
+        (item) => item.externalId === externalId,
+      );
+      if (!message) continue;
+      message.replyDeliveredAt = deliveredAt;
+      return true;
+    }
+    return false;
+  }
+
   markHandoff(clinicId: string, conversationId: string, reason: string) {
     const conversation = this.getConversation(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");

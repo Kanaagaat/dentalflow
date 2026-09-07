@@ -51,6 +51,41 @@ test("срочное сообщение передаётся человеку б
   );
 });
 
+test("повтор webhook возвращает связанный ответ и хранит статус доставки", async () => {
+  const input = {
+    clinicId: DEMO_CLINIC_ID,
+    conversationId: "test_webhook_duplicate",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Сколько стоит консультация?",
+    externalId: "wamid.test-duplicate",
+  };
+
+  const first = await processPatientMessage(input);
+  await processPatientMessage({
+    ...input,
+    message: "Какие услуги есть?",
+    externalId: "wamid.test-newer",
+  });
+  const duplicate = await processPatientMessage(input);
+
+  assert.equal(first.duplicate, undefined);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.text, first.text);
+  assert.equal(
+    dentalRepository.hasDeliveredExternalReply(DEMO_CLINIC_ID, input.externalId),
+    false,
+  );
+  assert.equal(
+    dentalRepository.markExternalReplyDelivered(DEMO_CLINIC_ID, input.externalId),
+    true,
+  );
+  assert.equal(
+    dentalRepository.hasDeliveredExternalReply(DEMO_CLINIC_ID, input.externalId),
+    true,
+  );
+});
+
 test("неактивная услуга возвращает только утверждённый контакт", () => {
   const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "Вы ставите брекеты?");
   assert.equal(reply.handoff, false);

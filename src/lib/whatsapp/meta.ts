@@ -1,4 +1,76 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
+import type { AgentSettings } from "@/lib/domain-types";
+
+type AgentMode = AgentSettings["mode"];
+
+export interface WhatsAppRuntimeStatus {
+  configured: boolean;
+  mode: AgentMode;
+  credentials: {
+    accessToken: boolean;
+    appSecret: boolean;
+    graphVersion: boolean;
+    phoneNumberId: boolean;
+    verifyToken: boolean;
+  };
+}
+
+export function getWhatsAppRuntimeStatus(
+  repositoryMode: AgentMode,
+): WhatsAppRuntimeStatus {
+  const credentials = {
+    accessToken: Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim()),
+    appSecret: Boolean(process.env.WHATSAPP_APP_SECRET?.trim()),
+    graphVersion: Boolean(process.env.WHATSAPP_GRAPH_VERSION?.trim()),
+    phoneNumberId: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()),
+    verifyToken: Boolean(process.env.WHATSAPP_VERIFY_TOKEN?.trim()),
+  };
+  return {
+    configured: Object.values(credentials).every(Boolean),
+    mode: getEffectiveWhatsAppMode(repositoryMode),
+    credentials,
+  };
+}
+
+export function shouldDeliverWhatsAppReply(
+  mode: AgentMode,
+  alreadyDelivered = false,
+): boolean {
+  return mode === "automatic" && !alreadyDelivered;
+}
+
+/**
+ * draft/paused in Vercel is a global safety cap. automatic only initializes a
+ * process; it never overrides a pause already present in the repository.
+ */
+export function getEffectiveWhatsAppMode(repositoryMode: AgentMode): AgentMode {
+  const configured = getConfiguredAgentMode();
+  return configured === "draft" || configured === "paused"
+    ? configured
+    : repositoryMode;
+}
+
+export type WhatsAppDeliveryResult =
+  | { sent: true }
+  | {
+      sent: false;
+      reason: string;
+      status?: number | null;
+      metaCode?: number | null;
+      metaSubcode?: number | null;
+    };
+
+export function isRetryableWhatsAppFailure(
+  delivery: WhatsAppDeliveryResult,
+): boolean {
+  if (delivery.sent) return false;
+  return (
+    delivery.status === null ||
+    delivery.status === 429 ||
+    (typeof delivery.status === "number" && delivery.status >= 500)
+  );
+}
 
 interface MetaTextMessage {
   from: string;
@@ -26,6 +98,59 @@ export interface IncomingWhatsAppMessage {
   patientName: string;
   body: string;
   phoneNumberId: string;
+}
+
+async function whatsappApiFailure(response: Response): Promise<WhatsAppDeliveryResult> {
+  const payload = (await response.json().catch(() => null)) as {
+    error?: { code?: number; error_subcode?: number };
+  } | null;
+  return {
+    sent: false as const,
+    reason: `WhatsApp API returned ${response.status}`,
+    status: response.status,
+    metaCode: payload?.error?.code ?? null,
+    metaSubcode: payload?.error?.error_subcode ?? null,
+  };
+}
+
+async function postWhatsAppMessage(
+  phoneNumberId: string,
+  payload: unknown,
+): Promise<WhatsAppDeliveryResult> {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const graphVersion = process.env.WHATSAPP_GRAPH_VERSION;
+  if (!token || !graphVersion || !phoneNumberId) {
+    return { sent: false as const, reason: "WhatsApp credentials are not configured" };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://graph.facebook.com/${encodeURIComponent(graphVersion)}/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+  } catch (error) {
+    return {
+      sent: false as const,
+      reason:
+        error instanceof DOMException && error.name === "TimeoutError"
+          ? "WhatsApp API timeout"
+          : "WhatsApp API network error",
+      status: null,
+      metaCode: null,
+      metaSubcode: null,
+    };
+  }
+
+  return response.ok ? { sent: true as const } : whatsappApiFailure(response);
 }
 
 export function verifyMetaSignature(rawBody: string, signature: string | null): boolean {
@@ -67,32 +192,13 @@ export function extractTextMessages(rawPayload: unknown): IncomingWhatsAppMessag
 }
 
 export async function sendWhatsAppText(to: string, body: string, phoneNumberId: string) {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
-  const graphVersion = process.env.WHATSAPP_GRAPH_VERSION;
-  if (!token || !graphVersion || !phoneNumberId) {
-    return { sent: false, reason: "WhatsApp credentials are not configured" };
-  }
-  const response = await fetch(
-    `https://graph.facebook.com/${encodeURIComponent(graphVersion)}/${encodeURIComponent(phoneNumberId)}/messages`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        recipient_type: "individual",
-        to,
-        type: "text",
-        text: { preview_url: false, body },
-      }),
-    },
-  );
-  if (!response.ok) {
-    return { sent: false, reason: `WhatsApp API returned ${response.status}` };
-  }
-  return { sent: true };
+  return postWhatsAppMessage(phoneNumberId, {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to,
+    type: "text",
+    text: { preview_url: false, body },
+  });
 }
 
 export async function sendWhatsAppTemplate(input: {
@@ -102,42 +208,26 @@ export async function sendWhatsAppTemplate(input: {
   languageCode: string;
   bodyParameters: string[];
 }) {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
-  const graphVersion = process.env.WHATSAPP_GRAPH_VERSION;
-  if (!token || !graphVersion || !input.phoneNumberId || !input.templateName) {
+  if (!input.phoneNumberId || !input.templateName) {
     return { sent: false, reason: "WhatsApp template credentials are not configured" };
   }
   if (input.to.includes("*") || input.to.replace(/\D/g, "").length < 10) {
     return { sent: false, reason: "Patient phone is masked or invalid" };
   }
-  const response = await fetch(
-    `https://graph.facebook.com/${encodeURIComponent(graphVersion)}/${encodeURIComponent(input.phoneNumberId)}/messages`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        recipient_type: "individual",
-        to: input.to.replace(/\D/g, ""),
-        type: "template",
-        template: {
-          name: input.templateName,
-          language: { code: input.languageCode },
-          components: [
-            {
-              type: "body",
-              parameters: input.bodyParameters.map((text) => ({ type: "text", text })),
-            },
-          ],
+  return postWhatsAppMessage(input.phoneNumberId, {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: input.to.replace(/\D/g, ""),
+    type: "template",
+    template: {
+      name: input.templateName,
+      language: { code: input.languageCode },
+      components: [
+        {
+          type: "body",
+          parameters: input.bodyParameters.map((text) => ({ type: "text", text })),
         },
-      }),
+      ],
     },
-  );
-  if (!response.ok) {
-    return { sent: false, reason: `WhatsApp API returned ${response.status}` };
-  }
-  return { sent: true };
+  });
 }

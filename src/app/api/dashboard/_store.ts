@@ -1,4 +1,5 @@
 import type {
+  AgentMode,
   AgentSettings,
   AgentSettingsInput,
   Appointment,
@@ -13,6 +14,7 @@ import type {
   Service,
   ServiceInput,
 } from "@/lib/types"
+import { getConfiguredAgentMode } from "@/lib/agent/agent-mode"
 
 // Демо-хранилище в памяти процесса: заменяется на PostgreSQL вместе с
 // Booking/Knowledge service. Данные сбрасываются при перезапуске сервера.
@@ -530,8 +532,14 @@ let conversations: ConversationDetail[] = [
   },
 ]
 
+function initialDashboardAgentMode(): AgentMode {
+  const configured = getConfiguredAgentMode()
+  if (configured === "automatic") return "auto"
+  return configured ?? "draft"
+}
+
 let agentSettings: AgentSettings = {
-  mode: "draft",
+  mode: initialDashboardAgentMode(),
   tone: "friendly",
   language: "ru",
   greetingText:
