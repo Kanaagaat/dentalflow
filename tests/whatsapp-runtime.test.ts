@@ -4,6 +4,7 @@ import {
   getEffectiveWhatsAppMode,
   getWhatsAppRuntimeStatus,
   isRetryableWhatsAppFailure,
+  requestVerificationCode,
   sendWhatsAppText,
   shouldDeliverWhatsAppReply,
 } from "@/lib/whatsapp/meta";
@@ -163,6 +164,15 @@ test("only transient WhatsApp failures are retryable", () => {
     true,
   );
   assert.equal(
+    isRetryableWhatsAppFailure({
+      sent: false,
+      reason: "Meta rate limit",
+      status: 400,
+      metaCode: 130429,
+    }),
+    true,
+  );
+  assert.equal(
     isRetryableWhatsAppFailure({ sent: false, reason: "expired token", status: 401 }),
     false,
   );
@@ -210,6 +220,25 @@ test("пустая WHATSAPP_GRAPH_VERSION больше не выключает �
   assert.match(requested, /graph\.facebook\.com\/v\d+\.\d+\/123\/messages/);
 });
 
+test("запрос кода регистрации передаёт Meta locale, а не language", async () => {
+  process.env.WHATSAPP_ACCESS_TOKEN = "test-access";
+  process.env.WHATSAPP_GRAPH_VERSION = "v23.0";
+  let requestBody: unknown;
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    requestBody = JSON.parse(String(init?.body));
+    return Response.json({ success: true });
+  };
+
+  const result = await requestVerificationCode({
+    phoneNumberId: "123",
+    method: "SMS",
+    locale: "ru_RU",
+  });
+
+  assert.deepEqual(result, { ok: true, data: { success: true } });
+  assert.deepEqual(requestBody, { code_method: "SMS", locale: "ru_RU" });
+});
+
 test("без токена и номера причина отказа названа по-русски", async () => {
   delete process.env.WHATSAPP_ACCESS_TOKEN;
   const result = await sendWhatsAppText("77000000000", "Тест", "123");
@@ -218,4 +247,5 @@ test("без токена и номера причина отказа назва
     result.sent ? "" : result.reason,
     /WHATSAPP_ACCESS_TOKEN/,
   );
+  assert.equal(isRetryableWhatsAppFailure(result), false);
 });

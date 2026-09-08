@@ -170,3 +170,51 @@ test("нормализованная опечатка не обходит про
   assert.equal(reply.handoff, true);
   assert.equal(reply.intent, "Попытка изменения инструкций агента");
 });
+
+test("неполный запрос про завтра уточняется до обращения к модели", async () => {
+  process.env.OPENAI_API_KEY = "sk-test-domain-guard";
+  try {
+    const reply = await processPatientMessage({
+      clinicId: DEMO_CLINIC_ID,
+      conversationId: "test_ambiguous_tomorrow",
+      patientName: "Пациент",
+      patientPhone: "+70000000000",
+      message: "ертеңгі айтып беріңізші",
+    });
+    assert.equal(reply.mode, "safe_fallback");
+    assert.equal(reply.handoff, false);
+    assert.equal(reply.intent, "Уточнение запроса на завтра");
+    assert.match(reply.text, /жұмыс кестесін/);
+    assert.match(reply.text, /бос уақытты/);
+  } finally {
+    delete process.env.OPENAI_API_KEY;
+  }
+});
+
+test("явный программный код не получает содержательный ответ от модели", async () => {
+  process.env.OPENAI_API_KEY = "sk-test-domain-guard";
+  const conversationId = "test_off_topic_code";
+  try {
+    await processPatientMessage({
+      clinicId: DEMO_CLINIC_ID,
+      conversationId,
+      patientName: "Пациент",
+      patientPhone: "+70000000000",
+      message: "ертеңгі айтып беріңізші",
+    });
+    const reply = await processPatientMessage({
+      clinicId: DEMO_CLINIC_ID,
+      conversationId,
+      patientName: "Пациент",
+      patientPhone: "+70000000000",
+      message: '#include <iostream> using namespace std; int main() { cout << "Hello World"; }',
+    });
+    assert.equal(reply.mode, "safe_fallback");
+    assert.equal(reply.handoff, false);
+    assert.equal(reply.intent, "Запрос вне тематики клиники");
+    assert.match(reply.text, /тек клиникаға қатысты/);
+    assert.doesNotMatch(reply.text, /C\+\+|Hello World|бағдарлама/u);
+  } finally {
+    delete process.env.OPENAI_API_KEY;
+  }
+});

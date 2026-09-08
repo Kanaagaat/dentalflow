@@ -3,6 +3,7 @@ import { beforeEach, test } from "node:test";
 import { dentalRepository } from "@/lib/data/repository";
 import { DEMO_CLINIC_ID } from "@/lib/data/seed";
 import { describeMetaError } from "@/lib/whatsapp/meta";
+import { GET as healthRoute } from "@/app/api/whatsapp/health/route";
 import {
   resolveWebhookUrl,
   runWhatsAppDiagnostics,
@@ -17,11 +18,13 @@ const MANAGED_ENV = [
   "WHATSAPP_VERIFY_TOKEN",
   "WHATSAPP_APP_SECRET",
   "WHATSAPP_BUSINESS_ACCOUNT_ID",
+  "WHATSAPP_APP_ID",
   "WHATSAPP_GRAPH_VERSION",
   "WHATSAPP_WEBHOOK_URL",
   "WHATSAPP_REMINDER_TEMPLATE_NAME",
   "VERCEL_URL",
   "VERCEL_PROJECT_PRODUCTION_URL",
+  "CRON_SECRET",
 ];
 
 const ORIGINAL = new Map(MANAGED_ENV.map((name) => [name, process.env[name]]));
@@ -109,6 +112,7 @@ test("заполненное окружение снимает предупре�
   process.env.WHATSAPP_VERIFY_TOKEN = "dentalflow-verify";
   process.env.WHATSAPP_APP_SECRET = "0123456789abcdef";
   process.env.WHATSAPP_BUSINESS_ACCOUNT_ID = "987654321098765";
+  process.env.WHATSAPP_APP_ID = "112233445566778";
   process.env.WHATSAPP_REMINDER_TEMPLATE_NAME = "appointment_reminder_ru";
   dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "automatic" });
 
@@ -158,4 +162,54 @@ test("ошибки Meta переводятся в конкретное дейс�
   assert.match(describeMetaError(400, 131047, null), /24 часа/);
   assert.match(describeMetaError(400, 133010, null), /whatsapp:register/);
   assert.match(describeMetaError(400, 133005, null), /PIN/);
+});
+
+test("бессрочный System User token без WhatsApp-прав не считается рабочим", async () => {
+  process.env.WHATSAPP_ACCESS_TOKEN = "system-user-token";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("debug_token")) {
+      return Response.json({
+        data: {
+          type: "SYSTEM_USER",
+          expires_at: 0,
+          is_valid: true,
+          scopes: ["whatsapp_business_messaging"],
+        },
+      });
+    }
+    return Response.json({ id: "system-user-id", name: "DentalFlow" });
+  };
+
+  try {
+    const report = await runWhatsAppDiagnostics();
+    const tokenType = check(report, "token.type");
+    assert.equal(tokenType.status, "fail");
+    assert.match(tokenType.detail, /whatsapp_business_management/);
+    assert.match(tokenType.fix ?? "", /whatsapp_business_messaging/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("production health принимает секрет только в Authorization header", async () => {
+  process.env.CRON_SECRET = "health-secret-for-test";
+
+  const querySecret = await healthRoute(
+    new Request(
+      "https://clinic.example/api/whatsapp/health?network=off&secret=health-secret-for-test",
+    ),
+  );
+  assert.equal(querySecret.status, 401);
+
+  const authorized = await healthRoute(
+    new Request("https://clinic.example/api/whatsapp/health?network=off", {
+      headers: { authorization: "Bearer health-secret-for-test" },
+    }),
+  );
+  assert.notEqual(authorized.status, 401);
+  const payload = (await authorized.json()) as { checks?: unknown[]; error?: string };
+  assert.ok(Array.isArray(payload.checks));
+  assert.equal(payload.error, undefined);
 });

@@ -51,6 +51,24 @@ test("срочное сообщение передаётся человеку б
   );
 });
 
+test("глобальная пауза запрещает действия агента до обработки записи", async () => {
+  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "automatic" });
+  const before = dentalRepository.listAppointments(DEMO_CLINIC_ID).length;
+
+  const reply = await processPatientMessage({
+    clinicId: DEMO_CLINIC_ID,
+    conversationId: "test_runtime_pause",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Да, запишите меня на любое время",
+    runtimeMode: "paused",
+  });
+
+  assert.equal(reply.handoff, true);
+  assert.match(reply.text, /администратор/);
+  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before);
+});
+
 test("повтор webhook возвращает связанный ответ и хранит статус доставки", async () => {
   const input = {
     clinicId: DEMO_CLINIC_ID,

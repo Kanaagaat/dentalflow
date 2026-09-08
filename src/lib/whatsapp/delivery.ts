@@ -84,6 +84,20 @@ export async function deliverMessage(input: {
   body: string;
   phoneNumberId?: string;
 }): Promise<DeliveryOutcome> {
+  if (getConfiguredAgentMode() === "paused") {
+    const outcome: DeliveryOutcome = {
+      status: "failed",
+      error: "Глобальная пауза AGENT_DEFAULT_MODE=paused запрещает исходящие сообщения.",
+    };
+    dentalRepository.setMessageDelivery(
+      input.clinicId,
+      input.conversationId,
+      input.messageId,
+      outcome,
+    );
+    return outcome;
+  }
+
   const existing = dentalRepository.getMessage(
     input.clinicId,
     input.conversationId,

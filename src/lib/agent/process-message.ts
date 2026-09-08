@@ -1,5 +1,9 @@
 import type { ModelMessage } from "ai";
 import { createDentalAgent } from "@/lib/agent/dental-agent";
+import {
+  assessDentalMessageScope,
+  type DentalMessageScope,
+} from "@/lib/agent/domain-guard";
 import { getAIModelStatus, isAIModelConfigured } from "@/lib/agent/model-provider";
 import {
   assessPromptInjection,
@@ -16,6 +20,7 @@ import { createSafeFallbackReply, getSafetyReason } from "@/lib/agent/safe-fallb
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
 import type {
+  AgentSettings,
   AgentReply,
   AvailableSlot,
   BookingDraft,
@@ -31,6 +36,8 @@ interface ProcessMessageInput {
   patientPhone: string;
   message: string;
   externalId?: string;
+  /** Effective transport mode; paused must prevent booking and LLM side effects. */
+  runtimeMode?: AgentSettings["mode"];
 }
 
 function createPromptInjectionReply(): AgentReply {
@@ -48,6 +55,54 @@ function createAlreadyHandedOffReply(): AgentReply {
     mode: "safe_fallback",
     intent: "Диалог уже передан администратору",
     handoff: true,
+  };
+}
+
+type ReplyLanguage = "ru" | "kk" | "en";
+
+function resolveReplyLanguage(
+  message: string,
+  conversation: Conversation,
+  configured: "ru" | "kk" | "ru_kk" | "en",
+): ReplyLanguage {
+  if (configured !== "ru_kk") return configured;
+  if (isKazakhMessage(message)) return "kk";
+
+  const previousPatientMessage = conversation.messages
+    .slice(0, -1)
+    .toReversed()
+    .find((item) => item.role === "patient");
+  return previousPatientMessage && isKazakhMessage(previousPatientMessage.body) ? "kk" : "ru";
+}
+
+function createDomainGuardReply(
+  scope: Exclude<DentalMessageScope, "allow">,
+  language: ReplyLanguage,
+): AgentReply {
+  if (scope === "clarify_schedule") {
+    const text = {
+      ru: "Вы хотите узнать график работы на завтра или посмотреть свободное время для записи?",
+      kk: "Ертеңгі жұмыс кестесін білгіңіз келе ме, әлде қабылдауға бос уақытты қарап берейін бе?",
+      en: "Would you like tomorrow's opening hours or the available appointment times?",
+    }[language];
+    return {
+      text,
+      mode: "safe_fallback",
+      intent: "Уточнение запроса на завтра",
+      handoff: false,
+    };
+  }
+
+  const text = {
+    ru: "Я могу помочь только с вопросами о клинике: услугах, ценах и записи на приём.",
+    kk: "Мен тек клиникаға қатысты сұрақтарға көмектесемін: қызметтер, бағалар және қабылдауға жазылу.",
+    en: "I can only help with clinic services, prices, and appointments.",
+  }[language];
+  return {
+    text,
+    mode: "safe_fallback",
+    intent: "Запрос вне тематики клиники",
+    handoff: false,
   };
 }
 
@@ -478,6 +533,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
   });
 
   const settings = dentalRepository.getAgentSettings(input.clinicId);
+  const effectiveMode = input.runtimeMode ?? settings.mode;
   const safetyReason = getSafetyReason(input.message);
   const normalizedMessage = normalizePatientMessage(input.message);
   const originalAssessment = assessPromptInjection(input.message);
@@ -486,7 +542,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     : assessPromptInjection(normalizedMessage.canonical);
   let reply: AgentReply;
 
-  if (settings.mode === "paused") {
+  if (effectiveMode === "paused") {
     dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
     reply = {
       text: "Спасибо за сообщение. Сейчас вам ответит администратор.",
@@ -517,12 +573,20 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       : null;
     if (contextualBookingReply) {
       reply = contextualBookingReply;
-    } else if (isAIModelConfigured()) {
-      reply = await generateModelReply(input, conversation);
     } else {
-      reply =
-        tryConfirmedFallbackBooking(input) ??
-        createSafeFallbackReply(input.clinicId, input.message);
+      const scope = assessDentalMessageScope(input.message);
+      if (scope !== "allow") {
+        reply = createDomainGuardReply(
+          scope,
+          resolveReplyLanguage(input.message, conversation, settings.language),
+        );
+      } else if (isAIModelConfigured()) {
+        reply = await generateModelReply(input, conversation);
+      } else {
+        reply =
+          tryConfirmedFallbackBooking(input) ??
+          createSafeFallbackReply(input.clinicId, input.message);
+      }
     }
   }
 

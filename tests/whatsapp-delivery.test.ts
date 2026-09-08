@@ -7,13 +7,15 @@ import { deliverMessage, draftReason, recordDraft } from "@/lib/whatsapp/deliver
 import { POST as replyRoute } from "@/app/api/dashboard/conversations/[id]/reply/route";
 import type { NextRequest } from "next/server";
 
-const CONVERSATION_ID = "wa_77066314030";
-const PHONE = "77066314030";
+const CONVERSATION_ID = "wa_77001234567";
+const PHONE = "77001234567";
+const mutableEnv = process.env as unknown as Record<string, string | undefined>;
 
 const ORIGINAL = {
   mode: process.env.AGENT_DEFAULT_MODE,
   token: process.env.WHATSAPP_ACCESS_TOKEN,
   phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID,
+  nodeEnv: process.env.NODE_ENV,
 };
 
 beforeEach(() => {
@@ -21,6 +23,8 @@ beforeEach(() => {
   delete process.env.AGENT_DEFAULT_MODE;
   delete process.env.WHATSAPP_ACCESS_TOKEN;
   delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (ORIGINAL.nodeEnv === undefined) delete mutableEnv.NODE_ENV;
+  else mutableEnv.NODE_ENV = ORIGINAL.nodeEnv;
   dentalRepository.ensureConversation(DEMO_CLINIC_ID, CONVERSATION_ID, "Тест", PHONE);
 });
 
@@ -30,6 +34,7 @@ process.on("exit", () => {
   if (ORIGINAL.phoneNumberId !== undefined) {
     process.env.WHATSAPP_PHONE_NUMBER_ID = ORIGINAL.phoneNumberId;
   }
+  if (ORIGINAL.nodeEnv !== undefined) mutableEnv.NODE_ENV = ORIGINAL.nodeEnv;
 });
 
 function addAgentMessage(body = "Ответ агента") {
@@ -75,6 +80,24 @@ test("причина называет AGENT_DEFAULT_MODE, когда режим 
 
   process.env.AGENT_DEFAULT_MODE = "paused";
   assert.match(draftReason("paused"), /AGENT_DEFAULT_MODE=paused/);
+});
+
+test("глобальная пауза блокирует ручную исходящую отправку", async () => {
+  const message = addAgentMessage();
+  process.env.AGENT_DEFAULT_MODE = "paused";
+  process.env.WHATSAPP_ACCESS_TOKEN = "EAAtest";
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "123";
+
+  const outcome = await deliverMessage({
+    clinicId: DEMO_CLINIC_ID,
+    conversationId: CONVERSATION_ID,
+    messageId: message.id,
+    to: PHONE,
+    body: message.body,
+  });
+
+  assert.equal(outcome.status, "failed");
+  assert.match(outcome.error ?? "", /Глобальная пауза/);
 });
 
 test("без токена отправка честно падает и причина сохраняется в диалоге", async () => {
@@ -226,4 +249,18 @@ test("пустой ответ и сообщение пациента отпра�
   });
   assert.equal((await replyRequest({ messageId: patient.id })).status, 400);
   assert.equal((await replyRequest({ messageId: "нет-такого" })).status, 404);
+});
+
+test("production endpoint ручной отправки закрыт до авторизации", async () => {
+  mutableEnv.NODE_ENV = "production";
+  const before = dentalRepository
+    .getConversation(DEMO_CLINIC_ID, CONVERSATION_ID)?.messages.length;
+
+  const response = await replyRequest({ text: "Этот ответ не должен сохраниться" });
+
+  assert.equal(response.status, 503);
+  assert.equal(
+    dentalRepository.getConversation(DEMO_CLINIC_ID, CONVERSATION_ID)?.messages.length,
+    before,
+  );
 });

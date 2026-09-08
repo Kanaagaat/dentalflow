@@ -17,6 +17,13 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json(
+      { error: "Ручная отправка отключена до подключения авторизации админки." },
+      { status: 503 }
+    )
+  }
+
   const { id } = await params
   const conversation = dentalRepository.getConversation(DEMO_CLINIC_ID, id)
   if (!conversation) {

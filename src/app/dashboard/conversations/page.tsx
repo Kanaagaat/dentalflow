@@ -18,7 +18,12 @@ export default function Page() {
         </>
       }
     >
-      <ConversationsScreen />
+      <ConversationsScreen
+        manualReplyEnabled={
+          process.env.DASHBOARD_MANUAL_REPLY_ENABLED === "true" &&
+          process.env.NODE_ENV !== "production"
+        }
+      />
     </Suspense>
   )
 }

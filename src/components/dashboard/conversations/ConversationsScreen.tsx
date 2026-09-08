@@ -61,7 +61,11 @@ const STATUS_ICON: Record<ConversationStatus, ReactNode> = {
   lost: <Ban size={14} aria-hidden="true" />,
 }
 
-export function ConversationsScreen() {
+export function ConversationsScreen({
+  manualReplyEnabled = false,
+}: {
+  manualReplyEnabled?: boolean
+}) {
   const router = useRouter()
   const searchParams = useSearchParams()
 
@@ -321,6 +325,7 @@ export function ConversationsScreen() {
               onReplyTextChange={setReplyText}
               onSendReply={() => sendReply({ text: replyText })}
               onSendDraft={(messageId) => sendReply({ messageId })}
+              manualReplyEnabled={manualReplyEnabled}
               onTake={() => runAction("take")}
               onRelease={() => runAction("release")}
             />
@@ -342,6 +347,7 @@ function ConversationThread({
   onReplyTextChange,
   onSendReply,
   onSendDraft,
+  manualReplyEnabled,
   onBack,
   onTake,
   onRelease,
@@ -356,6 +362,7 @@ function ConversationThread({
   onReplyTextChange: (value: string) => void
   onSendReply: () => void
   onSendDraft: (messageId: string) => void
+  manualReplyEnabled: boolean
   onBack: () => void
   onTake: () => void
   onRelease: () => void
@@ -419,6 +426,7 @@ function ConversationThread({
             message={message}
             isSending={isSending}
             onSendDraft={onSendDraft}
+            manualReplyEnabled={manualReplyEnabled}
           />
         ))}
       </ol>
@@ -428,7 +436,7 @@ function ConversationThread({
         {replyError ? <FormMessage tone="danger">{replyError}</FormMessage> : null}
         {replyNotice ? <FormMessage tone="success">{replyNotice}</FormMessage> : null}
 
-        <div className={styles.composer}>
+        {manualReplyEnabled ? <div className={styles.composer}>
           <label className={styles.composerLabel} htmlFor="conversation-reply">
             Ответ пациенту
           </label>
@@ -456,7 +464,7 @@ function ConversationThread({
                 : "После отправки диалог перейдет к вам, агент отвечать перестанет."}
             </p>
           </div>
-        </div>
+        </div> : null}
 
         <div className={styles.threadActions}>
           {isHumanActive ? (
@@ -483,10 +491,12 @@ function MessageRow({
   message,
   isSending,
   onSendDraft,
+  manualReplyEnabled,
 }: {
   message: Message
   isSending: boolean
   onSendDraft: (messageId: string) => void
+  manualReplyEnabled: boolean
 }) {
   if (message.sender === "system") {
     return (
@@ -514,7 +524,7 @@ function MessageRow({
             >
               {MESSAGE_DELIVERY_LABEL[message.delivery.status]}
             </StatusBadge>
-            {message.delivery.status !== "sent" ? (
+            {manualReplyEnabled && message.delivery.status !== "sent" ? (
               <Button
                 icon={<Send size={16} aria-hidden="true" />}
                 aria-label="Отправить это сообщение пациенту"

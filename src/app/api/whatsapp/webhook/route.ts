@@ -60,6 +60,7 @@ export async function POST(request: Request) {
           patientPhone: message.from,
           message: message.body,
           externalId: message.externalId,
+          runtimeMode: runtimeStatus.mode,
         });
         const alreadyDelivered = dentalRepository.hasDeliveredExternalReply(
           DEMO_CLINIC_ID,

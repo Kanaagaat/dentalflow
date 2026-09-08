@@ -43,11 +43,13 @@ function paintStatus(status: DiagnosticCheck["status"], text: string): string {
 async function fetchRemoteReport(base: string): Promise<DiagnosticsReport> {
   const url = new URL("/api/whatsapp/health", base);
   const secret = process.env.CRON_SECRET;
-  if (secret) url.searchParams.set("secret", secret);
 
   let response: Response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    response = await fetch(url, {
+      headers: secret ? { authorization: `Bearer ${secret}` } : undefined,
+      signal: AbortSignal.timeout(30_000),
+    });
   } catch (cause) {
     throw new Error(
       `${url.origin} недоступен: ${cause instanceof Error ? cause.message : String(cause)}.\nПроверьте адрес и что приложение запущено.`,

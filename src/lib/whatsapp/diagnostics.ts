@@ -66,8 +66,7 @@ function plural(count: number, one: string, few: string, many: string): string {
 
 function maskSecret(value: string): string {
   const size = plural(value.length, "символ", "символа", "символов");
-  if (value.length <= 8) return `${"*".repeat(value.length)} (${size})`;
-  return `${value.slice(0, 4)}…${value.slice(-4)} (${size})`;
+  return `задан (${size})`;
 }
 
 /** `detail` — что ответил Meta, `fix` — что делать. */
@@ -236,6 +235,7 @@ function envChecks(): DiagnosticCheck[] {
   const verifyToken = envValue("WHATSAPP_VERIFY_TOKEN");
   const appSecret = envValue("WHATSAPP_APP_SECRET");
   const wabaId = envValue("WHATSAPP_BUSINESS_ACCOUNT_ID");
+  const appId = envValue("WHATSAPP_APP_ID");
   const isProduction = process.env.NODE_ENV === "production";
 
   return [
@@ -290,6 +290,16 @@ function envChecks(): DiagnosticCheck[] {
       fix: wabaId
         ? undefined
         : "Нужен для регистрации номера и проверки подписки WABA на webhook. Meta → WhatsApp → API Setup, поле WhatsApp Business Account ID.",
+    },
+    {
+      id: "env.app_id",
+      group: "Окружение",
+      title: "WHATSAPP_APP_ID",
+      status: appId ? "ok" : "warn",
+      detail: appId || "не задан",
+      fix: appId
+        ? undefined
+        : "Нужен для проверки, что WABA подписана именно на приложение DentalFlow. Meta → App → Settings → Basic → App ID.",
     },
     {
       id: "env.graph_version",
@@ -435,6 +445,12 @@ async function tokenTypeCheck(): Promise<DiagnosticCheck> {
   const type = data.type ?? "неизвестен";
   const expires = typeof data.expires_at === "number" ? data.expires_at : 0;
   const never = expires === 0;
+  const requiredScopes = [
+    "whatsapp_business_messaging",
+    "whatsapp_business_management",
+  ];
+  const grantedScopes = new Set(data.scopes ?? []);
+  const missingScopes = requiredScopes.filter((scope) => !grantedScopes.has(scope));
   const daysLeft = never
     ? null
     : Math.floor((expires * 1000 - Date.now()) / 86_400_000);
@@ -445,6 +461,17 @@ async function tokenTypeCheck(): Promise<DiagnosticCheck> {
   ]
     .filter(Boolean)
     .join(" ");
+
+  if (missingScopes.length > 0) {
+    return {
+      id: "token.type",
+      group: "Meta",
+      title: "Тип токена",
+      status: "fail",
+      detail: `${detail} Не хватает прав: ${missingScopes.join(", ")}.`,
+      fix: "Перевыпустите токен System User с правами whatsapp_business_messaging и whatsapp_business_management.",
+    };
+  }
 
   if (type === "SYSTEM_USER" && never) {
     return {
@@ -482,6 +509,7 @@ export async function runWhatsAppDiagnostics(
   const token = envValue("WHATSAPP_ACCESS_TOKEN");
   const phoneNumberId = envValue("WHATSAPP_PHONE_NUMBER_ID");
   const wabaId = envValue("WHATSAPP_BUSINESS_ACCOUNT_ID");
+  const appId = envValue("WHATSAPP_APP_ID");
 
   if (options.skipNetwork) {
     checks.push({
@@ -530,22 +558,32 @@ export async function runWhatsAppDiagnostics(
       if (wabaId) {
         const subscribed = await getSubscribedApps(wabaId);
         if (subscribed.ok) {
-          const apps = (subscribed.data.data ?? [])
-            .map((item) => item.whatsapp_business_api_data?.name)
-            .filter((value): value is string => Boolean(value));
+          const apps = (subscribed.data.data ?? []).map((item) => ({
+            id: item.whatsapp_business_api_data?.id,
+            name: item.whatsapp_business_api_data?.name,
+          }));
+          const expected = appId
+            ? apps.find((item) => item.id === appId)
+            : undefined;
+          const appLabels = apps.map((item) => item.name ?? item.id).filter(Boolean);
+          const subscribedToExpectedApp = appId ? Boolean(expected) : apps.length > 0;
           checks.push({
             id: "waba.subscription",
             group: "Meta",
             title: "Подписка WABA на webhook",
-            status: apps.length > 0 ? "ok" : "fail",
+            status: subscribedToExpectedApp ? (appId ? "ok" : "warn") : "fail",
             detail:
-              apps.length > 0
-                ? `Подписанные приложения: ${apps.join(", ")}.`
-                : "Ни одно приложение не подписано: входящие сообщения не дойдут до webhook.",
+              apps.length === 0
+                ? "Ни одно приложение не подписано: входящие сообщения не дойдут до webhook."
+                : appId && !expected
+                  ? `Приложение DentalFlow (${appId}) не найдено. Подписаны: ${appLabels.join(", ")}.`
+                  : `Подписано нужное приложение: ${expected?.name ?? expected?.id ?? appLabels.join(", ")}.`,
             fix:
-              apps.length > 0
+              subscribedToExpectedApp && appId
                 ? undefined
-                : "Подпишите приложение: Meta → WhatsApp → Configuration → Subscribe, либо последний шаг npm run whatsapp:register.",
+                : appId
+                  ? "Подпишите приложение DentalFlow: Meta → WhatsApp → Configuration → Subscribe, либо последний шаг npm run whatsapp:register."
+                  : "Задайте WHATSAPP_APP_ID, чтобы проверить конкретное приложение, а не только наличие любой подписки.",
           });
         } else {
           checks.push({

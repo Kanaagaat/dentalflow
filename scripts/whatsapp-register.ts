@@ -25,18 +25,19 @@ import { color, createPrompter, loadEnvFiles, parseArgs, type Prompter } from ".
 const HELP = `DentalFlow · регистрация номера WhatsApp
 
   npm run whatsapp:register
-  npm run whatsapp:register -- --phone 87066314030 --name "Семейная стоматология"
+  npm run whatsapp:register -- --phone 87001234567 --name "Семейная стоматология"
   npm run whatsapp:register -- --phone-number-id 123456789012345
   npm run whatsapp:register -- --method VOICE
 
 Флаги:
-  --phone            номер в любом формате: 87066314030, +7 706 631 40 30
+  --phone            номер в любом формате: 87001234567, +7 700 123 45 67
   --name             отображаемое имя бизнеса (его проверяет Meta)
   --phone-number-id  пропустить добавление, продолжить с существующим номером
   --method           SMS (по умолчанию) или VOICE
-  --pin              шестизначный PIN; иначе берётся WHATSAPP_REGISTER_PIN
+PIN передаётся только через WHATSAPP_REGISTER_PIN в .env.local — не через аргумент
+командной строки, где он попадает в shell history и список процессов.
 
-Нужны WHATSAPP_ACCESS_TOKEN и WHATSAPP_BUSINESS_ACCOUNT_ID.`;
+Нужны WHATSAPP_ACCESS_TOKEN, WHATSAPP_BUSINESS_ACCOUNT_ID и WHATSAPP_REGISTER_PIN.`;
 
 function fail(message: string): never {
   console.error(color.red(message));
@@ -73,15 +74,6 @@ function splitPhone(raw: string): { countryCode: string; national: string } | nu
   if (digits.length < 8) return null;
   // Для остальных стран код спрашиваем отдельно — угадывать длину нельзя.
   return { countryCode: "", national: digits };
-}
-
-async function askPin(prompter: Prompter, preset: string): Promise<string | null> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const pin = preset && attempt === 0 ? preset : await prompter.ask("PIN из шести цифр");
-    if (/^\d{6}$/.test(pin)) return pin;
-    console.log(color.yellow("PIN должен состоять ровно из шести цифр."));
-  }
-  return null;
 }
 
 async function main(): Promise<void> {
@@ -135,7 +127,7 @@ async function main(): Promise<void> {
       }
 
       console.log("");
-      const rawPhone = args.get("phone") ?? (await prompter.ask("Номер телефона", "87066314030"));
+      const rawPhone = args.get("phone") ?? (await prompter.ask("Номер телефона", "87001234567"));
       const split = splitPhone(rawPhone);
       if (!split) fail(`Не удалось разобрать номер: ${rawPhone}`);
 
@@ -205,7 +197,7 @@ async function main(): Promise<void> {
       const requested = await requestVerificationCode({
         phoneNumberId,
         method,
-        language: "ru",
+        locale: "ru_RU",
       });
       if (!requested.ok) {
         reportError("Код не отправлен", requested);
@@ -245,8 +237,12 @@ async function main(): Promise<void> {
           "        придумайте шесть цифр и сохраните их. Тот же PIN понадобится при\n        повторной регистрации номера.",
         ),
     );
-    const pin = await askPin(prompter, (process.env.WHATSAPP_REGISTER_PIN ?? args.get("pin") ?? "").trim());
-    if (!pin) fail("PIN не задан.");
+    const pin = (process.env.WHATSAPP_REGISTER_PIN ?? "").trim();
+    if (!/^\d{6}$/.test(pin)) {
+      fail(
+        "WHATSAPP_REGISTER_PIN должен состоять ровно из шести цифр. Сохраните его в .env.local; не передавайте PIN через --pin.",
+      );
+    }
     if (!(await prompter.confirm("Зарегистрировать номер"))) fail("Отменено.");
 
     const registered = await registerPhoneNumber(phoneNumberId, pin);

@@ -79,6 +79,9 @@ export function isRetryableWhatsAppFailure(
   if (delivery.sent) return false;
   return (
     delivery.status === null ||
+    delivery.metaCode === 4 ||
+    delivery.metaCode === 80007 ||
+    delivery.metaCode === 130429 ||
     delivery.status === 429 ||
     (typeof delivery.status === "number" && delivery.status >= 500)
   );
@@ -138,9 +141,6 @@ async function postWhatsAppMessage(
       sent: false as const,
       reason: "Не заданы WHATSAPP_ACCESS_TOKEN или WHATSAPP_PHONE_NUMBER_ID",
       hint: "Не заданы WHATSAPP_ACCESS_TOKEN или WHATSAPP_PHONE_NUMBER_ID",
-      status: null,
-      metaCode: null,
-      metaSubcode: null,
     };
   }
 
@@ -373,13 +373,14 @@ interface GraphCallOptions {
   path: string;
   body?: Record<string, unknown>;
   timeoutMs?: number;
+  accessToken?: string;
 }
 
 /** Управляющие вызовы Graph API: диагностика и регистрация номера. */
 export async function graphCall<T = Record<string, unknown>>(
   options: GraphCallOptions,
 ): Promise<GraphResult<T>> {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const token = options.accessToken ?? process.env.WHATSAPP_ACCESS_TOKEN;
   if (!token) {
     return {
       ok: false,
@@ -447,6 +448,8 @@ export function checkAccessToken() {
 /** Тип и срок жизни токена: сюда упирается «токен снова истёк». */
 export function debugAccessToken() {
   const token = process.env.WHATSAPP_ACCESS_TOKEN ?? "";
+  const appId = process.env.WHATSAPP_APP_ID?.trim();
+  const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
   return graphCall<{
     data?: {
       type?: string;
@@ -457,6 +460,7 @@ export function debugAccessToken() {
     };
   }>({
     path: `debug_token?input_token=${encodeURIComponent(token)}`,
+    accessToken: appId && appSecret ? `${appId}|${appSecret}` : token,
   });
 }
 
@@ -506,12 +510,12 @@ export function addPhoneNumber(input: {
 export function requestVerificationCode(input: {
   phoneNumberId: string;
   method: "SMS" | "VOICE";
-  language: string;
+  locale: string;
 }) {
   return graphCall<{ success?: boolean }>({
     method: "POST",
     path: `${encodeURIComponent(input.phoneNumberId)}/request_code`,
-    body: { code_method: input.method, language: input.language },
+    body: { code_method: input.method, locale: input.locale },
   });
 }
 
