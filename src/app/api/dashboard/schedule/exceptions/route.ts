@@ -1,9 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { exceptionInputSchema } from "../../_schemas"
-import { addException } from "../../_store"
-import { syncDashboardException } from "@/lib/dashboard-sync"
+import { saveDashboardException } from "@/lib/dashboard-catalog"
+import { requireSession } from "@/lib/auth/guard"
 
 export async function POST(request: NextRequest) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const parsed = exceptionInputSchema.safeParse(await request.json())
   if (!parsed.success) {
     return NextResponse.json(
@@ -26,10 +29,9 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const created = addException({
+  const created = await saveDashboardException({
     ...parsed.data,
     range: type === "day_off" ? null : range,
   })
-  syncDashboardException(created)
   return NextResponse.json(created, { status: 201 })
 }

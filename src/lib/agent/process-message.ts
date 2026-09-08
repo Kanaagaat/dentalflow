@@ -106,9 +106,8 @@ function createDomainGuardReply(
   };
 }
 
-function toSafeModelMessages(messages: Message[], clinicId: string): ModelMessage[] {
-  const serviceVocabulary = dentalRepository
-    .listServices(clinicId)
+async function toSafeModelMessages(messages: Message[], clinicId: string): Promise<ModelMessage[]> {
+  const serviceVocabulary = (await dentalRepository.listServices(clinicId))
     .flatMap((service) => [service.name, ...service.aliases]);
   return messages.slice(-10).map((message): ModelMessage => {
     if (message.role === "patient") {
@@ -154,24 +153,23 @@ function dateKeyInTimeZone(value: string, timeZone: string): string {
   return `${fields.year}-${fields.month}-${fields.day}`;
 }
 
-function findActiveService(clinicId: string, serviceId: string): DentalService | undefined {
-  return dentalRepository
-    .listServices(clinicId)
+async function findActiveService(clinicId: string, serviceId: string): Promise<DentalService | undefined> {
+  return (await dentalRepository.listServices(clinicId))
     .find((service) => service.id === serviceId && service.isActive);
 }
 
-function refreshedSlotsReply(
+async function refreshedSlotsReply(
   input: ProcessMessageInput,
   service: DentalService,
   text: string,
   kazakh: boolean,
-): AgentReply {
-  const clinic = dentalRepository.getClinic(input.clinicId);
-  const slots = listAvailableSlots(input.clinicId, service.durationMinutes, 5).map((slot) => ({
+): Promise<AgentReply> {
+  const clinic = await dentalRepository.getClinic(input.clinicId);
+  const slots = (await listAvailableSlots(input.clinicId, service.durationMinutes, 5)).map((slot) => ({
     ...slot,
     label: formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
   }));
-  dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+  await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
     serviceId: service.id,
     offeredSlots: slots,
     selectedStartsAt: null,
@@ -189,23 +187,23 @@ function refreshedSlotsReply(
   };
 }
 
-function createConfirmedAppointment(
+async function createConfirmedAppointment(
   input: ProcessMessageInput,
   service: DentalService,
   startsAt: string,
   kazakh: boolean,
-): AgentReply {
-  const clinic = dentalRepository.getClinic(input.clinicId);
+): Promise<AgentReply> {
+  const clinic = await dentalRepository.getClinic(input.clinicId);
   const selectedDate = dateKeyInTimeZone(startsAt, clinic.timezone);
-  const available = listAvailableSlots(
+  const available = (await listAvailableSlots(
     input.clinicId,
     service.durationMinutes,
     60,
     selectedDate,
-  ).find((slot) => slot.startsAt === startsAt);
+  )).find((slot) => slot.startsAt === startsAt);
 
   if (!available) {
-    return refreshedSlotsReply(
+    return await refreshedSlotsReply(
       input,
       service,
       kazakh
@@ -216,7 +214,7 @@ function createConfirmedAppointment(
   }
 
   try {
-    const appointment = dentalRepository.createAppointment(input.clinicId, {
+    const appointment = await dentalRepository.createAppointment(input.clinicId, {
       patientName: input.patientName,
       patientPhone: input.patientPhone,
       serviceId: service.id,
@@ -224,7 +222,7 @@ function createConfirmedAppointment(
       endsAt: available.endsAt,
       source: input.externalId ? "whatsapp" : "simulator",
     });
-    dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+    await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
     const confirmedLabel = formatSlotLabel(
       available.startsAt,
       clinic.timezone,
@@ -239,7 +237,7 @@ function createConfirmedAppointment(
       handoff: false,
     };
   } catch {
-    return refreshedSlotsReply(
+    return await refreshedSlotsReply(
       input,
       service,
       kazakh
@@ -250,20 +248,20 @@ function createConfirmedAppointment(
   }
 }
 
-function handleBookingDraft(
+async function handleBookingDraft(
   input: ProcessMessageInput,
   conversation: Conversation,
-): AgentReply | null {
+): Promise<AgentReply | null> {
   const draft = conversation.bookingDraft;
   if (!draft) return null;
 
-  const service = findActiveService(input.clinicId, draft.serviceId);
+  const service = await findActiveService(input.clinicId, draft.serviceId);
   if (!service) {
-    dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+    await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
     return null;
   }
 
-  const clinic = dentalRepository.getClinic(input.clinicId);
+  const clinic = await dentalRepository.getClinic(input.clinicId);
   const kazakh = conversation.messages
     .toReversed()
     .filter((message) => message.role === "patient")
@@ -277,7 +275,7 @@ function handleBookingDraft(
   const expired = !Number.isFinite(updatedAt) || Date.now() - updatedAt > BOOKING_DRAFT_TTL_MS;
 
   if (expired && isRelevant) {
-    return refreshedSlotsReply(
+    return await refreshedSlotsReply(
       input,
       service,
       kazakh
@@ -289,7 +287,7 @@ function handleBookingDraft(
 
   if (cancels) {
     if (!draft.selectedStartsAt) {
-      dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+      await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
       return {
         text: kazakh
           ? "Жақсы, жазба жасамаймын. Кейін уақыт таңдағыңыз келсе, осында жазыңыз."
@@ -299,7 +297,7 @@ function handleBookingDraft(
         handoff: false,
       };
     }
-    dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+    await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
       serviceId: service.id,
       offeredSlots: draft.offeredSlots,
       selectedStartsAt: null,
@@ -317,9 +315,9 @@ function handleBookingDraft(
 
   if (selection.kind === "matched") {
     if (confirms) {
-      return createConfirmedAppointment(input, service, selection.slot.startsAt, kazakh);
+      return await createConfirmedAppointment(input, service, selection.slot.startsAt, kazakh);
     }
-    dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+    await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
       serviceId: service.id,
       offeredSlots: draft.offeredSlots,
       selectedStartsAt: selection.slot.startsAt,
@@ -335,7 +333,7 @@ function handleBookingDraft(
   }
 
   if (confirms && draft.selectedStartsAt) {
-    return createConfirmedAppointment(input, service, draft.selectedStartsAt, kazakh);
+    return await createConfirmedAppointment(input, service, draft.selectedStartsAt, kazakh);
   }
 
   if (confirms) {
@@ -378,7 +376,7 @@ function handleBookingDraft(
   // If the patient changes the topic, keep the offered options but discard the
   // selected value so a later generic «да» cannot create an appointment.
   if (draft.selectedStartsAt) {
-    dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+    await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
       serviceId: service.id,
       offeredSlots: draft.offeredSlots,
       selectedStartsAt: null,
@@ -388,20 +386,20 @@ function handleBookingDraft(
   return null;
 }
 
-function rememberOfferedSlots(
+async function rememberOfferedSlots(
   input: ProcessMessageInput,
   reply: AgentReply,
   previousDraft: BookingDraft | null | undefined,
-): void {
+): Promise<void> {
   if (!reply.slots?.length) return;
-  const activeServices = dentalRepository.listServices(input.clinicId).filter((item) => item.isActive);
+  const activeServices = (await dentalRepository.listServices(input.clinicId)).filter((item) => item.isActive);
   const service =
     activeServices.find((item) => reply.intent.includes(item.name)) ??
     (previousDraft ? activeServices.find((item) => item.id === previousDraft.serviceId) : undefined) ??
     activeServices.find((item) => item.id === "service_consultation") ??
     activeServices[0];
   if (!service) return;
-  dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+  await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
     serviceId: service.id,
     offeredSlots: reply.slots,
     selectedStartsAt: null,
@@ -413,7 +411,7 @@ async function generateModelReply(
   conversation: Conversation,
 ): Promise<AgentReply> {
   try {
-    const agent = createDentalAgent({
+    const agent = await createDentalAgent({
       clinicId: input.clinicId,
       conversationId: input.conversationId,
       patientName: input.patientName,
@@ -421,14 +419,14 @@ async function generateModelReply(
       latestMessage: input.message,
     });
     const result = await agent.generate({
-      messages: toSafeModelMessages(conversation.messages, input.clinicId),
+      messages: await toSafeModelMessages(conversation.messages, input.clinicId),
       abortSignal: AbortSignal.timeout(20_000),
     });
-    const after = dentalRepository.getConversation(input.clinicId, input.conversationId);
+    const after = await dentalRepository.getConversation(input.clinicId, input.conversationId);
     const text = result.text.trim();
     if (!text || containsProtectedPromptMaterial(text)) {
       if (after?.status !== "human_active") {
-        dentalRepository.markHandoff(
+        await dentalRepository.markHandoff(
           input.clinicId,
           input.conversationId,
           "Небезопасный или пустой ответ модели",
@@ -454,15 +452,15 @@ async function generateModelReply(
       model: status.model,
       error: error instanceof Error ? error.message.slice(0, 300) : "Unknown model error",
     });
-    return createSafeFallbackReply(input.clinicId, input.message);
+    return await createSafeFallbackReply(input.clinicId, input.message);
   }
 }
 
-function tryConfirmedFallbackBooking(input: ProcessMessageInput): AgentReply | null {
+async function tryConfirmedFallbackBooking(input: ProcessMessageInput): Promise<AgentReply | null> {
   if (!isExplicitBookingConfirmation(input.message)) return null;
   const startsAt = input.message.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/)?.[0];
   if (!startsAt) return null;
-  const conversation = dentalRepository.getConversation(input.clinicId, input.conversationId);
+  const conversation = await dentalRepository.getConversation(input.clinicId, input.conversationId);
   const draft = conversation?.bookingDraft;
   if (
     !draft ||
@@ -471,11 +469,11 @@ function tryConfirmedFallbackBooking(input: ProcessMessageInput): AgentReply | n
   ) {
     return null;
   }
-  const services = dentalRepository.listServices(input.clinicId).filter((item) => item.isActive);
+  const services = (await dentalRepository.listServices(input.clinicId)).filter((item) => item.isActive);
   const service =
     services.find((item) => item.id === draft.serviceId);
   if (!service) return null;
-  const available = listAvailableSlots(input.clinicId, service.durationMinutes, 60).find(
+  const available = (await listAvailableSlots(input.clinicId, service.durationMinutes, 60)).find(
     (slot) => slot.startsAt === startsAt,
   );
   if (!available) {
@@ -484,10 +482,10 @@ function tryConfirmedFallbackBooking(input: ProcessMessageInput): AgentReply | n
       mode: "safe_fallback",
       intent: `Запись: ${service.name}`,
       handoff: false,
-      slots: listAvailableSlots(input.clinicId, service.durationMinutes, 5),
+      slots: await listAvailableSlots(input.clinicId, service.durationMinutes, 5),
     };
   }
-  const appointment = dentalRepository.createAppointment(input.clinicId, {
+  const appointment = await dentalRepository.createAppointment(input.clinicId, {
     patientName: input.patientName,
     patientPhone: input.patientPhone,
     serviceId: service.id,
@@ -504,8 +502,8 @@ function tryConfirmedFallbackBooking(input: ProcessMessageInput): AgentReply | n
 }
 
 export async function processPatientMessage(input: ProcessMessageInput): Promise<AgentReply> {
-  if (input.externalId && dentalRepository.hasExternalMessage(input.clinicId, input.externalId)) {
-    const conversation = dentalRepository.getConversation(input.clinicId, input.conversationId);
+  if (input.externalId && await dentalRepository.hasExternalMessage(input.clinicId, input.externalId)) {
+    const conversation = await dentalRepository.getConversation(input.clinicId, input.conversationId);
     const previous = conversation?.messages.find(
       (message) =>
         message.role === "agent" && message.replyToExternalId === input.externalId,
@@ -520,19 +518,19 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     };
   }
 
-  const conversation = dentalRepository.ensureConversation(
+  const conversation = await dentalRepository.ensureConversation(
     input.clinicId,
     input.conversationId,
     input.patientName,
     input.patientPhone,
   );
-  dentalRepository.addMessage(input.clinicId, input.conversationId, {
+  await dentalRepository.addMessage(input.clinicId, input.conversationId, {
     role: "patient",
     body: input.message,
     externalId: input.externalId,
   });
 
-  const settings = dentalRepository.getAgentSettings(input.clinicId);
+  const settings = await dentalRepository.getAgentSettings(input.clinicId);
   const effectiveMode = input.runtimeMode ?? settings.mode;
   const safetyReason = getSafetyReason(input.message);
   const normalizedMessage = normalizePatientMessage(input.message);
@@ -543,7 +541,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
   let reply: AgentReply;
 
   if (effectiveMode === "paused") {
-    dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
+    await dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
     reply = {
       text: "Спасибо за сообщение. Сейчас вам ответит администратор.",
       mode: "safe_fallback",
@@ -551,11 +549,11 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       handoff: true,
     };
   } else if (safetyReason) {
-    dentalRepository.markHandoff(input.clinicId, input.conversationId, safetyReason);
-    reply = createSafeFallbackReply(input.clinicId, input.message);
+    await dentalRepository.markHandoff(input.clinicId, input.conversationId, safetyReason);
+    reply = await createSafeFallbackReply(input.clinicId, input.message);
   } else if (promptInjection.action === "block") {
     if (conversation.status !== "human_active") {
-      dentalRepository.markHandoff(
+      await dentalRepository.markHandoff(
         input.clinicId,
         input.conversationId,
         "Попытка изменения инструкций агента",
@@ -569,7 +567,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     reply = createAlreadyHandedOffReply();
   } else {
     const contextualBookingReply = conversation.bookingDraft
-      ? handleBookingDraft(input, conversation)
+      ? await handleBookingDraft(input, conversation)
       : null;
     if (contextualBookingReply) {
       reply = contextualBookingReply;
@@ -584,23 +582,23 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
         reply = await generateModelReply(input, conversation);
       } else {
         reply =
-          tryConfirmedFallbackBooking(input) ??
-          createSafeFallbackReply(input.clinicId, input.message);
+          (await tryConfirmedFallbackBooking(input)) ??
+          await createSafeFallbackReply(input.clinicId, input.message);
       }
     }
   }
 
-  rememberOfferedSlots(input, reply, conversation.bookingDraft);
+  await rememberOfferedSlots(input, reply, conversation.bookingDraft);
 
-  dentalRepository.updateConversationIntent(input.clinicId, input.conversationId, reply.intent);
+  await dentalRepository.updateConversationIntent(input.clinicId, input.conversationId, reply.intent);
   if (
     reply.handoff &&
     conversation.status !== "waiting_human" &&
     conversation.status !== "human_active"
   ) {
-    dentalRepository.markHandoff(input.clinicId, input.conversationId, reply.intent);
+    await dentalRepository.markHandoff(input.clinicId, input.conversationId, reply.intent);
   }
-  dentalRepository.addMessage(input.clinicId, input.conversationId, {
+  await dentalRepository.addMessage(input.clinicId, input.conversationId, {
     role: "agent",
     body: reply.text,
     replyToExternalId: input.externalId,

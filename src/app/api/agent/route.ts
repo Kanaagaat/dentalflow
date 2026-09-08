@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { processPatientMessage } from "@/lib/agent/process-message";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
+import { prepareAgentSandbox, sandboxExists } from "@/lib/agent/sandbox";
+import { requireSession } from "@/lib/auth/guard";
 
 export const runtime = "nodejs";
 
@@ -12,13 +14,33 @@ const requestSchema = z.object({
   patientPhone: z.string().min(1).default("+7 700 000 00 01"),
 });
 
+/**
+ * Проверка агента.
+ *
+ * Сообщение проходит тот же обработчик, что и настоящее обращение из WhatsApp,
+ * но в клинике-песочнице: услуги, цены и расписание там скопированы из рабочей,
+ * а созданные записи и переписка в неё не попадают.
+ *
+ * Режим принудительно `automatic`, даже если клиника стоит в «Черновиках».
+ * Иначе проверка показывала бы «сейчас ответит администратор» на каждое
+ * сообщение, и увидеть настоящие ответы агента было бы невозможно.
+ */
 export async function POST(request: Request) {
+  const { denied } = await requireSession(request);
+  if (denied) return denied;
+
   const parsed = requestSchema.safeParse(await request.json());
   if (!parsed.success) {
     return NextResponse.json({ error: "Введите сообщение" }, { status: 400 });
   }
+
+  // Страница обычно готовит песочницу сама; эта ветка страхует прямой вызов
+  // endpoint'а и первое сообщение после того, как песочницу кто-то удалил.
+  if (!(await sandboxExists())) await prepareAgentSandbox(false);
+
   const reply = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: SANDBOX_CLINIC_ID,
+    runtimeMode: "automatic",
     ...parsed.data,
   });
   return NextResponse.json(reply);

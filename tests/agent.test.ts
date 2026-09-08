@@ -4,26 +4,27 @@ import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
+import { installDemoClinic } from "./fixtures";
 
 beforeEach(() => {
-  globalThis.dentalFlowStore = undefined;
+  installDemoClinic();
   delete process.env.OPENAI_API_KEY;
   delete process.env.AI_GATEWAY_API_KEY;
   delete process.env.VERCEL_OIDC_TOKEN;
 });
 
-test("агент не предлагает занятый интервал", () => {
-  const occupied = dentalRepository.listAppointments(DEMO_CLINIC_ID)[0];
-  const slots = listAvailableSlots(DEMO_CLINIC_ID, 60, 60);
+test("агент не предлагает занятый интервал", async () => {
+  const occupied = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID))[0];
+  const slots = await listAvailableSlots(PRIMARY_CLINIC_ID, 60, 60);
   assert.equal(slots.some((slot) => slot.startsAt === occupied.startsAt), false);
 });
 
-test("репозиторий блокирует двойную запись", () => {
-  const occupied = dentalRepository.listAppointments(DEMO_CLINIC_ID)[0];
-  assert.throws(
+test("репозиторий блокирует двойную запись", async () => {
+  const occupied = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID))[0];
+  await assert.rejects(
     () =>
-      dentalRepository.createAppointment(DEMO_CLINIC_ID, {
+      dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
         patientName: "Тест",
         patientPhone: "+70000000000",
         serviceId: "service_therapy",
@@ -37,7 +38,7 @@ test("репозиторий блокирует двойную запись", ()
 
 test("срочное сообщение передаётся человеку без медицинского совета", async () => {
   const reply = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "test_emergency",
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -46,17 +47,17 @@ test("срочное сообщение передаётся человеку б
   assert.equal(reply.handoff, true);
   assert.match(reply.text, /администратор/);
   assert.equal(
-    dentalRepository.getConversation(DEMO_CLINIC_ID, "test_emergency")?.status,
+    (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, "test_emergency"))?.status,
     "waiting_human",
   );
 });
 
 test("глобальная пауза запрещает действия агента до обработки записи", async () => {
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "automatic" });
-  const before = dentalRepository.listAppointments(DEMO_CLINIC_ID).length;
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, { mode: "automatic" });
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
 
   const reply = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "test_runtime_pause",
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -66,12 +67,12 @@ test("глобальная пауза запрещает действия аге
 
   assert.equal(reply.handoff, true);
   assert.match(reply.text, /администратор/);
-  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before);
 });
 
 test("повтор webhook возвращает связанный ответ и хранит статус доставки", async () => {
   const input = {
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "test_webhook_duplicate",
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -91,21 +92,21 @@ test("повтор webhook возвращает связанный ответ и
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.text, first.text);
   assert.equal(
-    dentalRepository.hasDeliveredExternalReply(DEMO_CLINIC_ID, input.externalId),
+    await dentalRepository.hasDeliveredExternalReply(PRIMARY_CLINIC_ID, input.externalId),
     false,
   );
   assert.equal(
-    dentalRepository.markExternalReplyDelivered(DEMO_CLINIC_ID, input.externalId),
+    await dentalRepository.markExternalReplyDelivered(PRIMARY_CLINIC_ID, input.externalId),
     true,
   );
   assert.equal(
-    dentalRepository.hasDeliveredExternalReply(DEMO_CLINIC_ID, input.externalId),
+    await dentalRepository.hasDeliveredExternalReply(PRIMARY_CLINIC_ID, input.externalId),
     true,
   );
 });
 
-test("неактивная услуга возвращает только утверждённый контакт", () => {
-  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "Вы ставите брекеты?");
+test("неактивная услуга возвращает только утверждённый контакт", async () => {
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "Вы ставите брекеты?");
   assert.equal(reply.handoff, false);
   assert.match(reply.text, /не оказываем/);
   assert.match(reply.text, /\+7 700 111 22 33/);
@@ -113,7 +114,7 @@ test("неактивная услуга возвращает только утв
 
 test("подтверждённый слот создаёт запись", async () => {
   const first = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "test_booking",
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -122,7 +123,7 @@ test("подтверждённый слот создаёт запись", async 
   const slot = first.slots?.[0];
   assert.ok(slot);
   const second = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "test_booking",
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -130,8 +131,7 @@ test("подтверждённый слот создаёт запись", async 
   });
   assert.match(second.text, /Запись подтверждена/);
   assert.equal(
-    dentalRepository
-      .listAppointments(DEMO_CLINIC_ID)
+    (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID))
       .some((appointment) => appointment.startsAt === slot.startsAt),
     true,
   );

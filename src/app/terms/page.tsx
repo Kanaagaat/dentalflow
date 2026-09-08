@@ -72,7 +72,7 @@ export default function TermsPage() {
         <footer className={styles.footer}>
           <Link href="/privacy">Политика конфиденциальности</Link>
           <Link href="/data-deletion">Удаление данных</Link>
-          <Link href="/pilot">Открыть DentalFlow</Link>
+          <Link href="/dashboard">Открыть DentalFlow</Link>
         </footer>
       </article>
     </main>

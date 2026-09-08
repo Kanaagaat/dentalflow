@@ -1,0 +1,519 @@
+import { randomUUID } from "node:crypto";
+import { emptyClinicData, type ClinicData } from "@/lib/data/defaults";
+import { SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
+import type {
+  AgentSettings,
+  Appointment,
+  AvailabilityException,
+  AvailabilityRule,
+  BookingDraft,
+  Clinic,
+  Conversation,
+  DashboardSummary,
+  DentalService,
+  Message,
+} from "@/lib/domain-types";
+import type {
+  DentalRepository,
+  MessageDeliveryPatch,
+  NewAppointment,
+  NewAvailabilityException,
+  NewMessage,
+} from "@/lib/data/repository-contract";
+
+declare global {
+  var dentalFlowStore: ClinicData | undefined;
+}
+
+function state(): ClinicData {
+  globalThis.dentalFlowStore ??= emptyClinicData();
+  return globalThis.dentalFlowStore;
+}
+
+/**
+ * Стирание данных допустимо только для песочницы.
+ *
+ * Проверка стоит в обеих реализациях, а не в вызывающем коде: сюда приходит
+ * идентификатор из запроса, и опечатка в нём иначе унесла бы рабочую клинику.
+ */
+export function assertSandbox(clinicId: string): void {
+  if (clinicId !== SANDBOX_CLINIC_ID) {
+    throw new Error("Очистка разрешена только для клиники-песочницы");
+  }
+}
+
+/**
+ * Подменяет содержимое хранилища. Нужен тестам, чтобы каждый сценарий стартовал
+ * с известного набора услуг и записей; в проде не вызывается.
+ */
+export function resetMemoryStore(data: ClinicData = emptyClinicData()): ClinicData {
+  globalThis.dentalFlowStore = data;
+  return data;
+}
+
+/**
+ * Хранилище в памяти процесса.
+ *
+ * Используется, когда `DATABASE_URL` не задан: в тестах и при локальной разработке
+ * без базы. В проде эта реализация не должна выбираться никогда — данные в ней
+ * живут до первого перезапуска, а serverless-инстансы не делят их между собой.
+ */
+export class MemoryDentalRepository implements DentalRepository {
+  async getClinic(clinicId: string): Promise<Clinic> {
+    const clinic = state().clinics.find((item) => item.id === clinicId);
+    if (!clinic) throw new Error("Клиника не найдена");
+    return clinic;
+  }
+
+  async updateClinic(clinicId: string, patch: Partial<Clinic>): Promise<Clinic> {
+    const clinic = await this.getClinic(clinicId);
+    Object.assign(clinic, patch, { id: clinic.id });
+    return clinic;
+  }
+
+  async listServices(clinicId: string): Promise<DentalService[]> {
+    return state().services.filter((item) => item.clinicId === clinicId);
+  }
+
+  async updateService(
+    clinicId: string,
+    serviceId: string,
+    patch: Partial<DentalService>,
+  ): Promise<DentalService> {
+    const item = state().services.find(
+      (service) => service.id === serviceId && service.clinicId === clinicId,
+    );
+    if (!item) throw new Error("Услуга не найдена");
+    Object.assign(item, patch, { id: item.id, clinicId: item.clinicId });
+    return item;
+  }
+
+  async upsertService(
+    clinicId: string,
+    service: DentalService,
+  ): Promise<DentalService> {
+    const existing = state().services.find(
+      (item) => item.id === service.id && item.clinicId === clinicId,
+    );
+    if (existing) {
+      Object.assign(existing, service, { id: existing.id, clinicId });
+      return existing;
+    }
+    const created = { ...service, clinicId };
+    state().services.push(created);
+    return created;
+  }
+
+  async listAvailability(clinicId: string): Promise<AvailabilityRule[]> {
+    return state().availability.filter((item) => item.clinicId === clinicId);
+  }
+
+  async updateAvailability(
+    clinicId: string,
+    ruleId: string,
+    patch: Partial<AvailabilityRule>,
+  ): Promise<AvailabilityRule> {
+    const item = state().availability.find(
+      (rule) => rule.id === ruleId && rule.clinicId === clinicId,
+    );
+    if (!item) throw new Error("Интервал не найден");
+    Object.assign(item, patch, { id: item.id, clinicId: item.clinicId });
+    return item;
+  }
+
+  async upsertAvailabilityByDay(
+    clinicId: string,
+    rule: AvailabilityRule,
+  ): Promise<AvailabilityRule> {
+    const existing = state().availability.find(
+      (item) => item.clinicId === clinicId && item.dayOfWeek === rule.dayOfWeek,
+    );
+    if (existing) {
+      Object.assign(existing, rule, { id: existing.id, clinicId });
+      return existing;
+    }
+    const created = { ...rule, clinicId };
+    state().availability.push(created);
+    return created;
+  }
+
+  async listAvailabilityExceptions(
+    clinicId: string,
+  ): Promise<AvailabilityException[]> {
+    return state()
+      .availabilityExceptions.filter((item) => item.clinicId === clinicId)
+      .toSorted((left, right) => left.startDate.localeCompare(right.startDate));
+  }
+
+  async addAvailabilityException(
+    clinicId: string,
+    input: NewAvailabilityException,
+  ): Promise<AvailabilityException> {
+    if (input.startDate > input.endDate) {
+      throw new Error("Дата начала должна быть раньше даты окончания");
+    }
+    const created: AvailabilityException = { ...input, id: randomUUID(), clinicId };
+    state().availabilityExceptions.push(created);
+    return created;
+  }
+
+  async upsertAvailabilityException(
+    clinicId: string,
+    exception: AvailabilityException,
+  ): Promise<AvailabilityException> {
+    const existing = state().availabilityExceptions.find(
+      (item) => item.clinicId === clinicId && item.id === exception.id,
+    );
+    if (existing) {
+      Object.assign(existing, exception, { id: existing.id, clinicId });
+      return existing;
+    }
+    const created = { ...exception, clinicId };
+    state().availabilityExceptions.push(created);
+    return created;
+  }
+
+  async deleteAvailabilityException(clinicId: string, id: string): Promise<boolean> {
+    const before = state().availabilityExceptions.length;
+    state().availabilityExceptions = state().availabilityExceptions.filter(
+      (item) => !(item.clinicId === clinicId && item.id === id),
+    );
+    return state().availabilityExceptions.length !== before;
+  }
+
+  async listAppointments(clinicId: string): Promise<Appointment[]> {
+    return state().appointments.filter((item) => item.clinicId === clinicId);
+  }
+
+  async updateAppointment(
+    clinicId: string,
+    appointmentId: string,
+    patch: Pick<Partial<Appointment>, "notes" | "status">,
+  ): Promise<Appointment> {
+    const appointment = state().appointments.find(
+      (item) => item.clinicId === clinicId && item.id === appointmentId,
+    );
+    if (!appointment) throw new Error("Запись не найдена");
+    Object.assign(appointment, patch, { id: appointment.id, clinicId });
+    return appointment;
+  }
+
+  async createAppointment(
+    clinicId: string,
+    input: NewAppointment,
+  ): Promise<Appointment> {
+    const startsAt = new Date(input.startsAt).getTime();
+    const endsAt = new Date(input.endsAt).getTime();
+    const overlap = (await this.listAppointments(clinicId)).some((item) => {
+      if (item.status !== "confirmed") return false;
+      const existingStart = new Date(item.startsAt).getTime();
+      const existingEnd = new Date(item.endsAt).getTime();
+      return startsAt < existingEnd && endsAt > existingStart;
+    });
+    if (overlap) throw new Error("Это время уже занято");
+
+    const appointment: Appointment = {
+      ...input,
+      id: randomUUID(),
+      clinicId,
+      status: "confirmed",
+      reminderSentAt: input.reminderSentAt ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    state().appointments.push(appointment);
+    return appointment;
+  }
+
+  async listConversations(clinicId: string): Promise<Conversation[]> {
+    return state()
+      .conversations.filter((item) => item.clinicId === clinicId)
+      .toSorted((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+  }
+
+  async getConversation(
+    clinicId: string,
+    conversationId: string,
+  ): Promise<Conversation | undefined> {
+    return state().conversations.find(
+      (item) => item.id === conversationId && item.clinicId === clinicId,
+    );
+  }
+
+  async ensureConversation(
+    clinicId: string,
+    conversationId: string,
+    patientName: string,
+    phoneMasked: string,
+  ): Promise<Conversation> {
+    const existing = await this.getConversation(clinicId, conversationId);
+    if (existing) return existing;
+    const conversation: Conversation = {
+      id: conversationId,
+      clinicId,
+      patientName,
+      phoneMasked,
+      status: "agent_active",
+      intent: "Новый запрос",
+      unreadCount: 0,
+      lastMessageAt: new Date().toISOString(),
+      handoffReason: null,
+      messages: [],
+      bookingDraft: null,
+    };
+    state().conversations.push(conversation);
+    return conversation;
+  }
+
+  async addMessage(
+    clinicId: string,
+    conversationId: string,
+    message: NewMessage,
+  ): Promise<Message> {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    const created: Message = {
+      ...message,
+      id: randomUUID(),
+      clinicId,
+      conversationId,
+      createdAt: new Date().toISOString(),
+    };
+    conversation.messages.push(created);
+    conversation.lastMessageAt = created.createdAt;
+    if (message.role === "patient") conversation.unreadCount += 1;
+    return created;
+  }
+
+  async getMessage(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message | null> {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    return conversation?.messages.find((item) => item.id === messageId) ?? null;
+  }
+
+  /** Ответ агента на конкретное входящее сообщение Meta. */
+  async findReplyMessage(
+    clinicId: string,
+    externalId: string,
+  ): Promise<Message | null> {
+    for (const conversation of state().conversations) {
+      if (conversation.clinicId !== clinicId) continue;
+      const message = conversation.messages.findLast(
+        (item) => item.role === "agent" && item.replyToExternalId === externalId,
+      );
+      if (message) return message;
+    }
+    return null;
+  }
+
+  /**
+   * Результат отправки живёт рядом с сообщением. Иначе «не доставлено» видно
+   * только в логах сервера, а владелец видит молчащий номер и ничего больше.
+   */
+  async setMessageDelivery(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+    delivery: MessageDeliveryPatch,
+  ): Promise<Message | null> {
+    const message = await this.getMessage(clinicId, conversationId, messageId);
+    if (!message) return null;
+    message.deliveryStatus = delivery.status;
+    message.deliveryError = delivery.error ?? null;
+    return message;
+  }
+
+  async hasExternalMessage(clinicId: string, externalId: string): Promise<boolean> {
+    return state().conversations.some(
+      (conversation) =>
+        conversation.clinicId === clinicId &&
+        conversation.messages.some((message) => message.externalId === externalId),
+    );
+  }
+
+  async hasDeliveredExternalReply(
+    clinicId: string,
+    externalId: string,
+  ): Promise<boolean> {
+    return state().conversations.some(
+      (conversation) =>
+        conversation.clinicId === clinicId &&
+        conversation.messages.some(
+          (message) =>
+            message.externalId === externalId && Boolean(message.replyDeliveredAt),
+        ),
+    );
+  }
+
+  async markExternalReplyDelivered(
+    clinicId: string,
+    externalId: string,
+    deliveredAt = new Date().toISOString(),
+  ): Promise<boolean> {
+    for (const conversation of state().conversations) {
+      if (conversation.clinicId !== clinicId) continue;
+      const message = conversation.messages.find(
+        (item) => item.externalId === externalId,
+      );
+      if (!message) continue;
+      message.replyDeliveredAt = deliveredAt;
+      return true;
+    }
+    return false;
+  }
+
+  async markHandoff(clinicId: string, conversationId: string, reason: string) {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    conversation.status = "waiting_human";
+    conversation.handoffReason = reason;
+  }
+
+  async takeConversation(clinicId: string, conversationId: string) {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    conversation.status = "human_active";
+    conversation.unreadCount = 0;
+    return conversation;
+  }
+
+  async releaseConversation(clinicId: string, conversationId: string) {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    conversation.status = "agent_active";
+    conversation.handoffReason = null;
+    return conversation;
+  }
+
+  async updateConversationIntent(
+    clinicId: string,
+    conversationId: string,
+    intent: string,
+  ) {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (conversation) conversation.intent = intent;
+  }
+
+  async setBookingDraft(
+    clinicId: string,
+    conversationId: string,
+    draft: Omit<BookingDraft, "updatedAt">,
+  ): Promise<BookingDraft> {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    const created: BookingDraft = {
+      ...draft,
+      offeredSlots: draft.offeredSlots.map((slot) => ({ ...slot })),
+      updatedAt: new Date().toISOString(),
+    };
+    conversation.bookingDraft = created;
+    return created;
+  }
+
+  async clearBookingDraft(clinicId: string, conversationId: string): Promise<void> {
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (conversation) conversation.bookingDraft = null;
+  }
+
+  async getAgentSettings(clinicId: string): Promise<AgentSettings> {
+    const settings = state().agentSettings.find((item) => item.clinicId === clinicId);
+    if (!settings) throw new Error("Настройки не найдены");
+    return settings;
+  }
+
+  async updateAgentSettings(clinicId: string, patch: Partial<AgentSettings>) {
+    const settings = await this.getAgentSettings(clinicId);
+    Object.assign(settings, patch, { clinicId });
+    return settings;
+  }
+
+  async markReminderSent(clinicId: string, appointmentId: string, sentAt: string) {
+    const appointment = state().appointments.find(
+      (item) => item.clinicId === clinicId && item.id === appointmentId,
+    );
+    if (!appointment) throw new Error("Запись не найдена");
+    appointment.reminderSentAt = sentAt;
+    return appointment;
+  }
+
+  async resetSandbox(
+    clinicId: string,
+    clinic: Clinic,
+    settings: AgentSettings,
+    options: { clearActivity: boolean },
+  ): Promise<void> {
+    assertSandbox(clinicId);
+    const data = state();
+
+    data.services = data.services.filter((item) => item.clinicId !== clinicId);
+    data.availability = data.availability.filter((item) => item.clinicId !== clinicId);
+    data.availabilityExceptions = data.availabilityExceptions.filter(
+      (item) => item.clinicId !== clinicId,
+    );
+
+    if (options.clearActivity) {
+      data.appointments = data.appointments.filter((item) => item.clinicId !== clinicId);
+      data.conversations = data.conversations.filter(
+        (item) => item.clinicId !== clinicId,
+      );
+    }
+
+    data.clinics = data.clinics.filter((item) => item.id !== clinicId);
+    data.clinics.push({ ...clinic, id: clinicId });
+    data.agentSettings = data.agentSettings.filter((item) => item.clinicId !== clinicId);
+    data.agentSettings.push({ ...settings, clinicId });
+  }
+
+  async getDashboard(clinicId: string): Promise<DashboardSummary> {
+    return buildDashboard(
+      await this.getClinic(clinicId),
+      await this.listConversations(clinicId),
+      await this.listAppointments(clinicId),
+      await this.listServices(clinicId),
+      await this.listAvailability(clinicId),
+      await this.getAgentSettings(clinicId),
+    );
+  }
+}
+
+/**
+ * Сводка для дашборда. Вынесена из класса, чтобы обе реализации считали метрики
+ * одинаково: расхождение здесь означало бы разные цифры в тестах и в проде.
+ */
+export function buildDashboard(
+  clinic: Clinic,
+  conversations: Conversation[],
+  appointments: Appointment[],
+  services: DentalService[],
+  availability: AvailabilityRule[],
+  agentSettings: AgentSettings,
+): DashboardSummary {
+  const upcoming = appointments.filter(
+    (item) => item.status === "confirmed" && new Date(item.startsAt) > new Date(),
+  );
+  const completedByAgent = conversations.filter(
+    (item) => item.status === "resolved",
+  ).length;
+  const rate = conversations.length
+    ? Math.round((completedByAgent / conversations.length) * 100)
+    : 0;
+
+  return {
+    clinic,
+    metrics: {
+      newConversations: conversations.filter((item) => item.unreadCount > 0).length,
+      lostConversations: 0,
+      upcomingAppointments: upcoming.length,
+      waitingHuman: conversations.filter((item) => item.status === "waiting_human")
+        .length,
+      automationRate: rate,
+    },
+    services,
+    availability,
+    appointments: upcoming.toSorted((a, b) => a.startsAt.localeCompare(b.startsAt)),
+    conversations,
+    agentSettings,
+  };
+}

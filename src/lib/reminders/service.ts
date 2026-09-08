@@ -1,12 +1,11 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { sendWhatsAppTemplate } from "@/lib/whatsapp/meta";
 
-export function findDueAppointmentReminders(clinicId: string, now = new Date()) {
-  const settings = dentalRepository.getAgentSettings(clinicId);
+export async function findDueAppointmentReminders(clinicId: string, now = new Date()) {
+  const settings = await dentalRepository.getAgentSettings(clinicId);
   if (!settings.remindersEnabled) return [];
   const latestStart = now.getTime() + settings.reminderLeadHours * 60 * 60_000;
-  return dentalRepository
-    .listAppointments(clinicId)
+  return (await dentalRepository.listAppointments(clinicId))
     .filter(
       (item) =>
         item.status === "confirmed" &&
@@ -17,8 +16,8 @@ export function findDueAppointmentReminders(clinicId: string, now = new Date()) 
 }
 
 export async function sendDueAppointmentReminders(clinicId: string, now = new Date()) {
-  const clinic = dentalRepository.getClinic(clinicId);
-  const due = findDueAppointmentReminders(clinicId, now);
+  const clinic = await dentalRepository.getClinic(clinicId);
+  const due = await findDueAppointmentReminders(clinicId, now);
   const results = [];
 
   for (const appointment of due) {
@@ -38,7 +37,7 @@ export async function sendDueAppointmentReminders(clinicId: string, now = new Da
       bodyParameters: [appointment.patientName, clinic.name, dateTime],
     });
     if (delivery.sent) {
-      dentalRepository.markReminderSent(clinicId, appointment.id, now.toISOString());
+      await dentalRepository.markReminderSent(clinicId, appointment.id, now.toISOString());
     }
     results.push({ appointmentId: appointment.id, ...delivery });
   }

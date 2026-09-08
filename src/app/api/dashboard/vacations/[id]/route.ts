@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
+import { requireSession } from "@/lib/auth/guard"
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const { id } = await params;
-  const removed = dentalRepository.deleteAvailabilityException(DEMO_CLINIC_ID, id);
+  const removed = await dentalRepository.deleteAvailabilityException(PRIMARY_CLINIC_ID, id);
   return removed
     ? new NextResponse(null, { status: 204 })
     : NextResponse.json({ error: "Период не найден." }, { status: 404 });

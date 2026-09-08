@@ -9,8 +9,8 @@
  */
 
 import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
-import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { dentalRepository, storageMode } from "@/lib/data/repository";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import {
   checkAccessToken,
   debugAccessToken,
@@ -24,7 +24,7 @@ import {
 
 export type CheckStatus = "ok" | "warn" | "fail" | "skip";
 
-export type CheckGroup = "Окружение" | "Meta" | "Агент";
+export type CheckGroup = "Окружение" | "Meta" | "Агент" | "Хранилище";
 
 export interface DiagnosticCheck {
   id: string;
@@ -360,10 +360,45 @@ function configuredModeCheck(): DiagnosticCheck {
   };
 }
 
-function agentModeCheck(): DiagnosticCheck {
+/**
+ * Переписки живут до перезапуска или нет.
+ *
+ * Без базы состояние лежит в памяти инстанса: деплой поднимает новый инстанс, и
+ * все диалоги, записи и правки услуг исчезают. Снаружи это выглядит как «данные
+ * пропали сами», поэтому проверка стоит рядом с причинами молчания номера.
+ */
+function storageCheck(): DiagnosticCheck {
+  if (storageMode() === "postgres") {
+    return {
+      id: "storage.mode",
+      group: "Хранилище",
+      title: "База данных",
+      status: "ok",
+      detail: "Postgres подключён: диалоги и записи переживают деплой.",
+    };
+  }
+
+  const production =
+    process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+
+  return {
+    id: "storage.mode",
+    group: "Хранилище",
+    title: "База данных",
+    status: production ? "fail" : "warn",
+    detail: production
+      ? "DATABASE_URL не задан: данные хранятся в памяти инстанса и стираются при каждом деплое."
+      : "DATABASE_URL не задан — локальный запуск на хранилище в памяти.",
+    fix: production
+      ? "Задайте DATABASE_URL в Vercel → Settings → Environment Variables, выполните npm run db:migrate и передеплойте."
+      : undefined,
+  };
+}
+
+async function agentModeCheck(): Promise<DiagnosticCheck> {
   let repositoryMode: string;
   try {
-    repositoryMode = dentalRepository.getAgentSettings(DEMO_CLINIC_ID).mode;
+    repositoryMode = (await dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID)).mode;
   } catch (cause) {
     return {
       id: "agent.mode",
@@ -622,7 +657,7 @@ export async function runWhatsAppDiagnostics(
     );
   }
 
-  checks.push(configuredModeCheck(), agentModeCheck(), reminderTemplateCheck());
+  checks.push(storageCheck(), configuredModeCheck(), await agentModeCheck(), reminderTemplateCheck());
 
   const failures = checks.filter((check) => check.status === "fail");
   const warnings = checks.filter((check) => check.status === "warn");

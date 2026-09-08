@@ -1,0 +1,197 @@
+import type {
+  AgentSettings,
+  Appointment,
+  AvailabilityException,
+  AvailabilityRule,
+  BookingDraft,
+  Clinic,
+  Conversation,
+  DashboardSummary,
+  DentalService,
+  Message,
+  MessageDeliveryStatus,
+} from "@/lib/domain-types";
+
+export type NewAppointment = Omit<
+  Appointment,
+  "id" | "clinicId" | "createdAt" | "status"
+>;
+
+export type NewMessage = Omit<
+  Message,
+  "id" | "clinicId" | "conversationId" | "createdAt"
+>;
+
+export type NewAvailabilityException = Omit<
+  AvailabilityException,
+  "id" | "clinicId"
+>;
+
+export interface MessageDeliveryPatch {
+  status: MessageDeliveryStatus;
+  error?: string | null;
+}
+
+/**
+ * Контракт хранилища.
+ *
+ * Один интерфейс на две реализации — Postgres в проде и in-memory в тестах.
+ * Он объявлен явно, чтобы забытый метод в одной из реализаций падал на
+ * проверке типов, а не в проде на живом пациенте.
+ *
+ * Все методы асинхронные: обращение к Postgres синхронным быть не может, и
+ * одинаковая сигнатура у обеих реализаций означает, что тесты проверяют ровно
+ * тот же поток вызовов, что работает на сервере.
+ *
+ * `clinicId` первым аргументом у каждого метода — не церемония: он попадает в
+ * `where` каждого запроса, и это единственное, что не даёт одной клинике
+ * прочитать переписки другой.
+ */
+export interface DentalRepository {
+  getClinic(clinicId: string): Promise<Clinic>;
+  updateClinic(clinicId: string, patch: Partial<Clinic>): Promise<Clinic>;
+
+  listServices(clinicId: string): Promise<DentalService[]>;
+  updateService(
+    clinicId: string,
+    serviceId: string,
+    patch: Partial<DentalService>,
+  ): Promise<DentalService>;
+  upsertService(clinicId: string, service: DentalService): Promise<DentalService>;
+
+  listAvailability(clinicId: string): Promise<AvailabilityRule[]>;
+  updateAvailability(
+    clinicId: string,
+    ruleId: string,
+    patch: Partial<AvailabilityRule>,
+  ): Promise<AvailabilityRule>;
+  upsertAvailabilityByDay(
+    clinicId: string,
+    rule: AvailabilityRule,
+  ): Promise<AvailabilityRule>;
+
+  listAvailabilityExceptions(clinicId: string): Promise<AvailabilityException[]>;
+  addAvailabilityException(
+    clinicId: string,
+    input: NewAvailabilityException,
+  ): Promise<AvailabilityException>;
+  upsertAvailabilityException(
+    clinicId: string,
+    exception: AvailabilityException,
+  ): Promise<AvailabilityException>;
+  deleteAvailabilityException(clinicId: string, id: string): Promise<boolean>;
+
+  listAppointments(clinicId: string): Promise<Appointment[]>;
+  createAppointment(
+    clinicId: string,
+    input: NewAppointment,
+  ): Promise<Appointment>;
+  updateAppointment(
+    clinicId: string,
+    appointmentId: string,
+    patch: Pick<Partial<Appointment>, "notes" | "status">,
+  ): Promise<Appointment>;
+  markReminderSent(
+    clinicId: string,
+    appointmentId: string,
+    sentAt: string,
+  ): Promise<Appointment>;
+
+  listConversations(clinicId: string): Promise<Conversation[]>;
+  getConversation(
+    clinicId: string,
+    conversationId: string,
+  ): Promise<Conversation | undefined>;
+  ensureConversation(
+    clinicId: string,
+    conversationId: string,
+    patientName: string,
+    phoneMasked: string,
+  ): Promise<Conversation>;
+  markHandoff(
+    clinicId: string,
+    conversationId: string,
+    reason: string,
+  ): Promise<void>;
+  takeConversation(
+    clinicId: string,
+    conversationId: string,
+  ): Promise<Conversation>;
+  releaseConversation(
+    clinicId: string,
+    conversationId: string,
+  ): Promise<Conversation>;
+  updateConversationIntent(
+    clinicId: string,
+    conversationId: string,
+    intent: string,
+  ): Promise<void>;
+
+  addMessage(
+    clinicId: string,
+    conversationId: string,
+    message: NewMessage,
+  ): Promise<Message>;
+  getMessage(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message | null>;
+  findReplyMessage(clinicId: string, externalId: string): Promise<Message | null>;
+  setMessageDelivery(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+    delivery: MessageDeliveryPatch,
+  ): Promise<Message | null>;
+  hasExternalMessage(clinicId: string, externalId: string): Promise<boolean>;
+  hasDeliveredExternalReply(
+    clinicId: string,
+    externalId: string,
+  ): Promise<boolean>;
+  markExternalReplyDelivered(
+    clinicId: string,
+    externalId: string,
+    deliveredAt?: string,
+  ): Promise<boolean>;
+
+  setBookingDraft(
+    clinicId: string,
+    conversationId: string,
+    draft: Omit<BookingDraft, "updatedAt">,
+  ): Promise<BookingDraft>;
+  clearBookingDraft(clinicId: string, conversationId: string): Promise<void>;
+
+  getAgentSettings(clinicId: string): Promise<AgentSettings>;
+  updateAgentSettings(
+    clinicId: string,
+    patch: Partial<AgentSettings>,
+  ): Promise<AgentSettings>;
+
+  getDashboard(clinicId: string): Promise<DashboardSummary>;
+
+  /**
+   * Готовит клинику-песочницу для проверки агента.
+   *
+   * Клиника и настройки обновляются, справочные данные (услуги, расписание,
+   * исключения) стираются — вызывающий код перезаписывает их копией из рабочей
+   * клиники, поэтому проверка всегда идёт по текущим ценам.
+   *
+   * `clearActivity` стирает ещё и переписку с записями на приём. Открытие
+   * страницы этого не делает: иначе вторая вкладка или перезагрузка посреди
+   * разговора удаляли бы диалог прямо под запросом, который в этот момент
+   * обрабатывается.
+   *
+   * Строка клиники не удаляется и не создаётся заново, а обновляется на месте:
+   * два одновременных вызова иначе сталкиваются на первичном ключе.
+   *
+   * Обе реализации обязаны отказать для любого идентификатора, кроме
+   * `SANDBOX_CLINIC_ID` — иначе опечатка в аргументе стирает рабочую клинику.
+   */
+  resetSandbox(
+    clinicId: string,
+    clinic: Clinic,
+    settings: AgentSettings,
+    options: { clearActivity: boolean },
+  ): Promise<void>;
+}

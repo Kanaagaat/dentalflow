@@ -58,18 +58,21 @@ function overlaps(start: Date, end: Date, existingStart: string, existingEnd: st
   return start.getTime() < new Date(existingEnd).getTime() && end.getTime() > new Date(existingStart).getTime();
 }
 
-export function listAvailableSlots(
+export async function listAvailableSlots(
   clinicId: string,
   durationMinutes = 60,
   limit = 5,
   fromDate?: string,
-): AvailableSlot[] {
-  const clinic = dentalRepository.getClinic(clinicId);
-  const rules = dentalRepository.listAvailability(clinicId);
-  const appointments = dentalRepository
-    .listAppointments(clinicId)
-    .filter((item) => item.status === "confirmed");
-  const exceptions = dentalRepository.listAvailabilityExceptions(clinicId);
+): Promise<AvailableSlot[]> {
+  // Один параллельный заход в базу вместо четырёх последовательных: подбор слотов
+  // стоит на пути ответа пациенту, и лишние round-trip'ы здесь видны как задержка.
+  const [clinic, rules, allAppointments, exceptions] = await Promise.all([
+    dentalRepository.getClinic(clinicId),
+    dentalRepository.listAvailability(clinicId),
+    dentalRepository.listAppointments(clinicId),
+    dentalRepository.listAvailabilityExceptions(clinicId),
+  ]);
+  const appointments = allAppointments.filter((item) => item.status === "confirmed");
   const slots: AvailableSlot[] = [];
   const now = new Date();
   const cursor = fromDate ? zonedDate(fromDate, "00:00", clinic.timezone) : now;

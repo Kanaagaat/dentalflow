@@ -109,9 +109,9 @@ export function getSafetyReason(message: string): string | null {
   return null;
 }
 
-export function createSafeFallbackReply(clinicId: string, message: string): AgentReply {
-  const services = dentalRepository.listServices(clinicId);
-  const settings = dentalRepository.getAgentSettings(clinicId);
+export async function createSafeFallbackReply(clinicId: string, message: string): Promise<AgentReply> {
+  const services = await dentalRepository.listServices(clinicId);
+  const settings = await dentalRepository.getAgentSettings(clinicId);
   const serviceVocabulary = services.flatMap((service) => [service.name, ...service.aliases]);
   const normalized = normalize(message, [...serviceVocabulary, ...UNKNOWN_DENTAL_TOPICS]);
   const kazakh = isKazakhMessage(message);
@@ -156,8 +156,8 @@ export function createSafeFallbackReply(clinicId: string, message: string): Agen
       services.find((item) => item.id === "service_consultation" && item.isActive) ??
       services.find((item) => item.isActive);
     const duration = bookingService?.durationMinutes ?? 60;
-    const clinic = dentalRepository.getClinic(clinicId);
-    const slots = listAvailableSlots(clinicId, duration, 5).map((slot) => ({
+    const clinic = await dentalRepository.getClinic(clinicId);
+    const slots = (await listAvailableSlots(clinicId, duration, 5)).map((slot) => ({
       ...slot,
       label: formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
     }));

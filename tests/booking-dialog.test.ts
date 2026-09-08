@@ -4,8 +4,9 @@ import { selectOfferedSlot } from "@/lib/agent/booking-dialog";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import type { AvailableSlot } from "@/lib/domain-types";
+import { installDemoClinic } from "./fixtures";
 
 const FIXED_SLOTS: AvailableSlot[] = [
   {
@@ -26,7 +27,7 @@ const FIXED_SLOTS: AvailableSlot[] = [
 ];
 
 beforeEach(() => {
-  globalThis.dentalFlowStore = undefined;
+  installDemoClinic();
   delete process.env.AI_GATEWAY_API_KEY;
   delete process.env.VERCEL_OIDC_TOKEN;
 });
@@ -57,8 +58,8 @@ test("непредложенное время не превращается в �
   assert.equal(result.kind, "not_found");
 });
 
-test("безопасный режим показывает цены по запросу во множественном числе", () => {
-  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "хочу узнать цены на услуги");
+test("безопасный режим показывает цены по запросу во множественном числе", async () => {
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "хочу узнать цены на услуги");
   assert.match(reply.text, /Актуальные цены/);
   assert.match(reply.text, /Первичная консультация — 5\s000 ₸/);
   assert.match(reply.text, /Лечение кариеса — от 18\s000 до 35\s000 ₸/);
@@ -66,9 +67,9 @@ test("безопасный режим показывает цены по зап�
 
 test("короткий выбор слота требует подтверждения, а «ага» создаёт запись", async () => {
   const conversationId = "test_informal_booking";
-  const before = dentalRepository.listAppointments(DEMO_CLINIC_ID).length;
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
   const offer = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -77,7 +78,7 @@ test("короткий выбор слота требует подтвержде
   const slot = offer.slots?.[0];
   assert.ok(slot);
 
-  const clinic = dentalRepository.getClinic(DEMO_CLINIC_ID);
+  const clinic = await dentalRepository.getClinic(PRIMARY_CLINIC_ID);
   const date = new Date(slot.startsAt);
   const weekday = new Intl.DateTimeFormat("ru-RU", {
     timeZone: clinic.timezone,
@@ -91,17 +92,17 @@ test("короткий выбор слота требует подтвержде
   }).format(date);
 
   const selection = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
     message: `${weekday} в ${time}`,
   });
   assert.match(selection.text, /Подтверждаете запись/);
-  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before);
 
   const confirmation = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -109,18 +110,18 @@ test("короткий выбор слота требует подтвержде
   });
   assert.match(confirmation.text, /Запись подтверждена/);
   assert.match(confirmation.text, /Первичная консультация/);
-  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before + 1);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before + 1);
   assert.equal(
-    dentalRepository.getConversation(DEMO_CLINIC_ID, conversationId)?.bookingDraft,
+    (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, conversationId))?.bookingDraft,
     null,
   );
 });
 
 test("смена темы сбрасывает выбранный слот перед поздним «да»", async () => {
   const conversationId = "test_interrupted_confirmation";
-  const before = dentalRepository.listAppointments(DEMO_CLINIC_ID).length;
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
   const offer = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -129,21 +130,21 @@ test("смена темы сбрасывает выбранный слот пе�
   assert.ok(offer.slots?.[0]);
 
   await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
     message: "первый",
   });
   await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
     message: "а какие вообще цены?",
   });
   const lateYes = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -152,5 +153,5 @@ test("смена темы сбрасывает выбранный слот пе�
 
   assert.doesNotMatch(lateYes.text, /Запись подтверждена/);
   assert.match(lateYes.text, /Сначала выберите/);
-  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before);
 });

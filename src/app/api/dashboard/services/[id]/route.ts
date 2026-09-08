@@ -1,12 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { serviceInputSchema } from "../../_schemas"
-import { updateService } from "../../_store"
-import { syncDashboardService } from "@/lib/dashboard-sync"
+import { listDashboardServices, saveDashboardService } from "@/lib/dashboard-catalog"
+import { requireSession } from "@/lib/auth/guard"
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const { id } = await params
   const parsed = serviceInputSchema.partial().safeParse(await request.json())
   if (!parsed.success) {
@@ -16,11 +19,24 @@ export async function PATCH(
     )
   }
 
-  const updated = updateService(id, parsed.data)
-  if (!updated) {
+  const existing = (await listDashboardServices()).find((item) => item.id === id)
+  if (!existing) {
     return NextResponse.json({ error: "Услуга не найдена." }, { status: 404 })
   }
 
-  syncDashboardService(updated)
+  // Частичная правка применяется поверх текущей услуги: PATCH с одним полем не
+  // должен обнулить цену и длительность остальных.
+  const updated = await saveDashboardService(
+    {
+      name: parsed.data.name ?? existing.name,
+      description: parsed.data.description ?? existing.description,
+      agentNotes: parsed.data.agentNotes ?? existing.agentNotes,
+      isActive: parsed.data.isActive ?? existing.isActive,
+      price: parsed.data.price ?? existing.price,
+      durationMinutes: parsed.data.durationMinutes ?? existing.durationMinutes,
+      referral: parsed.data.referral ?? existing.referral,
+    },
+    id
+  )
   return NextResponse.json(updated)
 }

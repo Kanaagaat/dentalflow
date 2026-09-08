@@ -11,6 +11,7 @@ import {
   CircleCheck,
   CircleUser,
   Clock,
+  Download,
   FileText,
   Hand,
   Inbox,
@@ -175,6 +176,14 @@ export function ConversationsScreen({
       <PageHeader
         title="Диалоги"
         description="История переписки, причина передачи и переключение между агентом и администратором."
+        action={
+          // Выгрузка переписок жила только в удалённом прототипе /pilot.
+          // Обычная ссылка, а не fetch: файл должен скачаться браузером.
+          <a className={styles.exportLink} href="/api/export?format=csv" download>
+            <Download size={16} aria-hidden="true" />
+            Выгрузить CSV
+          </a>
+        }
       />
 
       <div className={styles.filters}>

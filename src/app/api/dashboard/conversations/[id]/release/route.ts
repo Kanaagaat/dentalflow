@@ -1,18 +1,22 @@
 import { NextResponse } from "next/server"
 import { dentalRepository } from "@/lib/data/repository"
-import { DEMO_CLINIC_ID } from "@/lib/data/seed"
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic"
 import { mapCoreConversation } from "@/lib/dashboard-view"
+import { requireSession } from "@/lib/auth/guard"
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const { id } = await params
-  const existing = dentalRepository.getConversation(DEMO_CLINIC_ID, id)
+  const existing = await dentalRepository.getConversation(PRIMARY_CLINIC_ID, id)
   if (!existing) {
     return NextResponse.json({ error: "Диалог не найден." }, { status: 404 })
   }
   return NextResponse.json(
-    mapCoreConversation(dentalRepository.releaseConversation(DEMO_CLINIC_ID, id))
+    mapCoreConversation(await dentalRepository.releaseConversation(PRIMARY_CLINIC_ID, id))
   )
 }

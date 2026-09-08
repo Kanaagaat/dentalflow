@@ -2,32 +2,33 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
+import { installDemoClinic } from "./fixtures";
 import {
   findDueAppointmentReminders,
   sendDueAppointmentReminders,
 } from "@/lib/reminders/service";
 
 beforeEach(() => {
-  globalThis.dentalFlowStore = undefined;
+  installDemoClinic();
 });
 
-test("двухнедельный отпуск исключает весь диапазон из свободных слотов", () => {
-  const initial = listAvailableSlots(DEMO_CLINIC_ID, 30, 5);
+test("двухнедельный отпуск исключает весь диапазон из свободных слотов", async () => {
+  const initial = await listAvailableSlots(PRIMARY_CLINIC_ID, 30, 5);
   assert.ok(initial.length > 0);
   const startDate = initial[0].startsAt.slice(0, 10);
   const end = new Date(`${startDate}T12:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 13);
   const endDate = end.toISOString().slice(0, 10);
 
-  dentalRepository.addAvailabilityException(DEMO_CLINIC_ID, {
+  await dentalRepository.addAvailabilityException(PRIMARY_CLINIC_ID, {
     type: "vacation",
     startDate,
     endDate,
     reason: "Отпуск врача",
   });
 
-  const afterVacation = listAvailableSlots(DEMO_CLINIC_ID, 30, 5, startDate);
+  const afterVacation = await listAvailableSlots(PRIMARY_CLINIC_ID, 30, 5, startDate);
   assert.ok(afterVacation.length > 0);
   assert.equal(
     afterVacation.some((slot) => {
@@ -38,13 +39,13 @@ test("двухнедельный отпуск исключает весь диа
   );
 });
 
-test("дополнительные часы открывают слот даже в обычный выходной", () => {
+test("дополнительные часы открывают слот даже в обычный выходной", async () => {
   const date = new Date();
   date.setUTCHours(12, 0, 0, 0);
   const daysUntilSunday = (7 - date.getUTCDay()) % 7 || 7;
   date.setUTCDate(date.getUTCDate() + daysUntilSunday);
   const sunday = date.toISOString().slice(0, 10);
-  dentalRepository.addAvailabilityException(DEMO_CLINIC_ID, {
+  await dentalRepository.addAvailabilityException(PRIMARY_CLINIC_ID, {
     type: "extra_hours",
     startDate: sunday,
     endDate: sunday,
@@ -53,7 +54,7 @@ test("дополнительные часы открывают слот даже
     reason: "Дополнительный приём",
   });
 
-  const slots = listAvailableSlots(DEMO_CLINIC_ID, 60, 20, sunday);
+  const slots = await listAvailableSlots(PRIMARY_CLINIC_ID, 60, 20, sunday);
   const localParts = (iso: string) =>
     new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Almaty",
@@ -70,13 +71,13 @@ test("дополнительные часы открывают слот даже
   );
 });
 
-test("напоминание попадает в очередь за выбранные два часа и не дублируется", () => {
+test("напоминание попадает в очередь за выбранные два часа и не дублируется", async () => {
   const now = new Date("2030-06-03T08:00:00.000Z");
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, {
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, {
     remindersEnabled: true,
     reminderLeadHours: 2,
   });
-  const appointment = dentalRepository.createAppointment(DEMO_CLINIC_ID, {
+  const appointment = await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
     patientName: "Тестовый пациент",
     patientPhone: "+77001234567",
     serviceId: "service_consultation",
@@ -86,25 +87,25 @@ test("напоминание попадает в очередь за выбра�
   });
 
   assert.equal(
-    findDueAppointmentReminders(DEMO_CLINIC_ID, now).some((item) => item.id === appointment.id),
+    (await findDueAppointmentReminders(PRIMARY_CLINIC_ID, now)).some((item) => item.id === appointment.id),
     true,
   );
-  dentalRepository.markReminderSent(DEMO_CLINIC_ID, appointment.id, now.toISOString());
+  await dentalRepository.markReminderSent(PRIMARY_CLINIC_ID, appointment.id, now.toISOString());
   assert.equal(
-    findDueAppointmentReminders(DEMO_CLINIC_ID, now).some((item) => item.id === appointment.id),
+    (await findDueAppointmentReminders(PRIMARY_CLINIC_ID, now)).some((item) => item.id === appointment.id),
     false,
   );
 });
 
-test("выключенные напоминания не создают очередь", () => {
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { remindersEnabled: false });
-  assert.deepEqual(findDueAppointmentReminders(DEMO_CLINIC_ID), []);
+test("выключенные напоминания не создают очередь", async () => {
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, { remindersEnabled: false });
+  assert.deepEqual(await findDueAppointmentReminders(PRIMARY_CLINIC_ID), []);
 });
 
 test("неуспешная отправка WhatsApp не помечает напоминание доставленным", async () => {
   const now = new Date("2030-06-03T08:00:00.000Z");
   delete process.env.WHATSAPP_ACCESS_TOKEN;
-  const appointment = dentalRepository.createAppointment(DEMO_CLINIC_ID, {
+  const appointment = await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
     patientName: "Тестовый пациент",
     patientPhone: "+77001234567",
     serviceId: "service_consultation",
@@ -113,10 +114,10 @@ test("неуспешная отправка WhatsApp не помечает на�
     source: "admin",
   });
 
-  const results = await sendDueAppointmentReminders(DEMO_CLINIC_ID, now);
+  const results = await sendDueAppointmentReminders(PRIMARY_CLINIC_ID, now);
   assert.equal(results.find((item) => item.appointmentId === appointment.id)?.sent, false);
   assert.equal(
-    dentalRepository.listAppointments(DEMO_CLINIC_ID).find((item) => item.id === appointment.id)
+    (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).find((item) => item.id === appointment.id)
       ?.reminderSentAt,
     null,
   );

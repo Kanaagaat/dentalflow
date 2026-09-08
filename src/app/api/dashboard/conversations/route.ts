@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import type { ConversationStatus } from "@/lib/types"
 import { listDashboardConversations } from "@/lib/dashboard-view"
+import { requireSession } from "@/lib/auth/guard"
 
 const STATUSES: ReadonlyArray<ConversationStatus | "all"> = [
   "all",
@@ -13,9 +14,12 @@ const STATUSES: ReadonlyArray<ConversationStatus | "all"> = [
 ]
 
 export async function GET(request: NextRequest) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const statusParam = request.nextUrl.searchParams.get("status")
   const status = STATUSES.find((item) => item === statusParam) ?? "all"
   const query = request.nextUrl.searchParams.get("q") ?? ""
 
-  return NextResponse.json(listDashboardConversations({ status, query }))
+  return NextResponse.json(await listDashboardConversations({ status, query }))
 }

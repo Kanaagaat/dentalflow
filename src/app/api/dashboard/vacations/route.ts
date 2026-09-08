@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import type { VacationPeriod } from "@/lib/types";
+import type { AvailabilityException } from "@/lib/domain-types";
+import { requireSession } from "@/lib/auth/guard"
 
 const vacationSchema = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -10,7 +12,7 @@ const vacationSchema = z.object({
   reason: z.string().trim().min(2).max(300),
 });
 
-function toVacation(item: ReturnType<typeof dentalRepository.listAvailabilityExceptions>[number]): VacationPeriod {
+function toVacation(item: AvailabilityException): VacationPeriod {
   return {
     id: item.id,
     startDate: item.startDate,
@@ -19,15 +21,20 @@ function toVacation(item: ReturnType<typeof dentalRepository.listAvailabilityExc
   };
 }
 
-export async function GET() {
-  const vacations = dentalRepository
-    .listAvailabilityExceptions(DEMO_CLINIC_ID)
+export async function GET(request: Request) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
+  const vacations = (await dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID))
     .filter((item) => item.type === "vacation")
     .map(toVacation);
   return NextResponse.json(vacations);
 }
 
 export async function POST(request: Request) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const parsed = vacationSchema.safeParse(await request.json());
   if (!parsed.success) {
     return NextResponse.json({ error: "Укажите даты начала и окончания отпуска." }, { status: 400 });
@@ -42,7 +49,7 @@ export async function POST(request: Request) {
   if (durationDays > 180) {
     return NextResponse.json({ error: "Один период не может быть длиннее 180 дней." }, { status: 400 });
   }
-  const created = dentalRepository.addAvailabilityException(DEMO_CLINIC_ID, {
+  const created = await dentalRepository.addAvailabilityException(PRIMARY_CLINIC_ID, {
     type: "vacation",
     startDate,
     endDate,

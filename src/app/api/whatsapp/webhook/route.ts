@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import {
   extractTextMessages,
   getWhatsAppRuntimeStatus,
@@ -45,16 +45,16 @@ export async function POST(request: Request) {
   }
 
   const incoming = extractTextMessages(payload);
-  const settings = dentalRepository.getAgentSettings(DEMO_CLINIC_ID);
+  const settings = await dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID);
   const runtimeStatus = getWhatsAppRuntimeStatus(settings.mode);
   let processed = 0;
   let hasRetryableDeliveryFailure = false;
   for (const message of incoming) {
     const flight = await runWhatsAppSingleFlight(
-      `${DEMO_CLINIC_ID}:${message.externalId}`,
+      `${PRIMARY_CLINIC_ID}:${message.externalId}`,
       async () => {
         const reply = await processPatientMessage({
-          clinicId: DEMO_CLINIC_ID,
+          clinicId: PRIMARY_CLINIC_ID,
           conversationId: `wa_${message.from}`,
           patientName: message.patientName,
           patientPhone: message.from,
@@ -62,8 +62,8 @@ export async function POST(request: Request) {
           externalId: message.externalId,
           runtimeMode: runtimeStatus.mode,
         });
-        const alreadyDelivered = dentalRepository.hasDeliveredExternalReply(
-          DEMO_CLINIC_ID,
+        const alreadyDelivered = await dentalRepository.hasDeliveredExternalReply(
+          PRIMARY_CLINIC_ID,
           message.externalId,
         );
         const shouldSend = shouldDeliverWhatsAppReply(
@@ -79,8 +79,8 @@ export async function POST(request: Request) {
                 : `Agent mode: ${runtimeStatus.mode}`,
             };
         if (delivery.sent) {
-          dentalRepository.markExternalReplyDelivered(
-            DEMO_CLINIC_ID,
+          await dentalRepository.markExternalReplyDelivered(
+            PRIMARY_CLINIC_ID,
             message.externalId,
           );
         }
@@ -90,14 +90,14 @@ export async function POST(request: Request) {
         // Результат отправки пишется рядом с ответом агента: в админке видно
         // «не доставлено» и причину, а не молчащий номер.
         const conversationId = `wa_${message.from}`;
-        const replyMessage = dentalRepository.findReplyMessage(
-          DEMO_CLINIC_ID,
+        const replyMessage = await dentalRepository.findReplyMessage(
+          PRIMARY_CLINIC_ID,
           message.externalId,
         );
         if (replyMessage) {
           if (shouldSend || alreadyDelivered) {
-            const outcome = recordDeliveryResult({
-              clinicId: DEMO_CLINIC_ID,
+            const outcome = await recordDeliveryResult({
+              clinicId: PRIMARY_CLINIC_ID,
               conversationId,
               messageId: replyMessage.id,
               delivery: alreadyDelivered ? { sent: true } : delivery,
@@ -105,15 +105,15 @@ export async function POST(request: Request) {
             // Постоянный отказ — это потерянное обращение: диалог уходит
             // человеку. Временный отказ Meta повторит сама.
             if (outcome.status === "failed" && !retryableFailure) {
-              dentalRepository.markHandoff(
-                DEMO_CLINIC_ID,
+              await dentalRepository.markHandoff(
+                PRIMARY_CLINIC_ID,
                 conversationId,
                 `Ответ не доставлен: ${outcome.error ?? "причина неизвестна"}`,
               );
             }
           } else {
-            recordDraft({
-              clinicId: DEMO_CLINIC_ID,
+            await recordDraft({
+              clinicId: PRIMARY_CLINIC_ID,
               conversationId,
               messageId: replyMessage.id,
               mode: runtimeStatus.mode,

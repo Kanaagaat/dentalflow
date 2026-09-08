@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
+import { requireSession } from "@/lib/auth/guard"
 
 function csvCell(value: string) {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
 export async function GET(request: Request) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const format = new URL(request.url).searchParams.get("format") ?? "json";
-  const conversations = dentalRepository.listConversations(DEMO_CLINIC_ID);
+  const conversations = await dentalRepository.listConversations(PRIMARY_CLINIC_ID);
   if (format === "csv") {
     const rows = [["conversation_id", "patient", "role", "created_at", "message"]];
     for (const conversation of conversations) {

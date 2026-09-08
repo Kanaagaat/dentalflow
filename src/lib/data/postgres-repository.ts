@@ -1,0 +1,1069 @@
+import { randomUUID } from "node:crypto";
+import { query, queryOne, transaction } from "@/lib/db/client";
+import { assertSandbox, buildDashboard } from "@/lib/data/memory-repository";
+import {
+  defaultAgentSettings,
+  defaultAvailability,
+  defaultClinic,
+} from "@/lib/data/defaults";
+import type {
+  AgentSettings,
+  Appointment,
+  AvailabilityException,
+  AvailabilityRule,
+  BookingDraft,
+  Clinic,
+  Conversation,
+  DashboardSummary,
+  DentalService,
+  Message,
+  ServiceReferral,
+} from "@/lib/domain-types";
+import type {
+  DentalRepository,
+  MessageDeliveryPatch,
+  NewAppointment,
+  NewAvailabilityException,
+  NewMessage,
+} from "@/lib/data/repository-contract";
+
+/** Postgres отдаёт `timestamptz` объектом Date; домен везде работает с ISO-строкой. */
+function iso(value: Date | string | null): string {
+  if (value === null) return "";
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function isoOrNull(value: Date | string | null): string | null {
+  return value === null ? null : iso(value);
+}
+
+/** `09:00:00` → `09:00`. Домен хранит время без секунд. */
+function hhmm(value: string | null): string | null {
+  return value === null ? null : value.slice(0, 5);
+}
+
+interface ClinicRow {
+  id: string;
+  name: string;
+  timezone: string;
+  currency: string;
+  phone: string;
+  address: string;
+}
+
+interface ServiceRow {
+  id: string;
+  clinic_id: string;
+  name: string;
+  aliases: string[];
+  description: string;
+  agent_notes: string;
+  price_type: DentalService["priceType"];
+  price_from: number | null;
+  price_to: number | null;
+  duration_minutes: number;
+  is_active: boolean;
+  referral: ServiceReferral | null;
+}
+
+interface AvailabilityRow {
+  id: string;
+  clinic_id: string;
+  day_of_week: number;
+  enabled: boolean;
+  start_time: string;
+  end_time: string;
+  break_start: string | null;
+  break_end: string | null;
+  slot_minutes: number;
+}
+
+interface ExceptionRow {
+  id: string;
+  clinic_id: string;
+  type: AvailabilityException["type"];
+  start_date: string;
+  end_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  reason: string;
+}
+
+interface AppointmentRow {
+  id: string;
+  clinic_id: string;
+  service_id: string;
+  patient_name: string;
+  patient_phone: string;
+  starts_at: Date;
+  ends_at: Date;
+  status: Appointment["status"];
+  source: Appointment["source"];
+  notes: string | null;
+  reminder_sent_at: Date | null;
+  created_at: Date;
+}
+
+interface ConversationRow {
+  id: string;
+  clinic_id: string;
+  patient_name: string;
+  phone_masked: string;
+  status: Conversation["status"];
+  intent: string;
+  unread_count: number;
+  handoff_reason: string | null;
+  booking_draft: BookingDraft | null;
+  last_message_at: Date;
+}
+
+interface MessageRow {
+  id: string;
+  clinic_id: string;
+  conversation_id: string;
+  role: Message["role"];
+  body: string;
+  external_id: string | null;
+  reply_to_external_id: string | null;
+  reply_delivered_at: Date | null;
+  delivery_status: Message["deliveryStatus"] | null;
+  delivery_error: string | null;
+  created_at: Date;
+}
+
+interface SettingsRow {
+  clinic_id: string;
+  mode: AgentSettings["mode"];
+  language: AgentSettings["language"];
+  tone: AgentSettings["tone"];
+  greeting: string;
+  emergency_text: string;
+  reminders_enabled: boolean;
+  reminder_lead_hours: 1 | 2;
+}
+
+function toClinic(row: ClinicRow): Clinic {
+  return {
+    id: row.id,
+    name: row.name,
+    timezone: row.timezone,
+    currency: row.currency as Clinic["currency"],
+    phone: row.phone,
+    address: row.address,
+  };
+}
+
+function toService(row: ServiceRow): DentalService {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    name: row.name,
+    aliases: row.aliases ?? [],
+    description: row.description,
+    agentNotes: row.agent_notes,
+    priceType: row.price_type,
+    priceFrom: row.price_from,
+    priceTo: row.price_to,
+    durationMinutes: row.duration_minutes,
+    isActive: row.is_active,
+    referral: row.referral,
+  };
+}
+
+function toAvailability(row: AvailabilityRow): AvailabilityRule {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    dayOfWeek: row.day_of_week,
+    enabled: row.enabled,
+    startTime: hhmm(row.start_time) ?? "09:00",
+    endTime: hhmm(row.end_time) ?? "18:00",
+    breakStart: hhmm(row.break_start),
+    breakEnd: hhmm(row.break_end),
+    slotMinutes: row.slot_minutes,
+  };
+}
+
+function toException(row: ExceptionRow): AvailabilityException {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    type: row.type,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    startTime: hhmm(row.start_time),
+    endTime: hhmm(row.end_time),
+    reason: row.reason,
+  };
+}
+
+function toAppointment(row: AppointmentRow): Appointment {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    serviceId: row.service_id,
+    patientName: row.patient_name,
+    patientPhone: row.patient_phone,
+    startsAt: iso(row.starts_at),
+    endsAt: iso(row.ends_at),
+    status: row.status,
+    source: row.source,
+    notes: row.notes,
+    reminderSentAt: isoOrNull(row.reminder_sent_at),
+    createdAt: iso(row.created_at),
+  };
+}
+
+function toMessage(row: MessageRow): Message {
+  const message: Message = {
+    id: row.id,
+    clinicId: row.clinic_id,
+    conversationId: row.conversation_id,
+    role: row.role,
+    body: row.body,
+    createdAt: iso(row.created_at),
+  };
+  // Необязательные поля не выставляются в undefined явно: домен отличает
+  // «поля нет» от «поле пустое», и тесты сравнивают объекты целиком.
+  if (row.external_id) message.externalId = row.external_id;
+  if (row.reply_to_external_id) message.replyToExternalId = row.reply_to_external_id;
+  if (row.reply_delivered_at) message.replyDeliveredAt = iso(row.reply_delivered_at);
+  if (row.delivery_status) message.deliveryStatus = row.delivery_status;
+  if (row.delivery_error !== null) message.deliveryError = row.delivery_error;
+  return message;
+}
+
+function toConversation(row: ConversationRow, messages: Message[]): Conversation {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    patientName: row.patient_name,
+    phoneMasked: row.phone_masked,
+    status: row.status,
+    intent: row.intent,
+    unreadCount: row.unread_count,
+    lastMessageAt: iso(row.last_message_at),
+    handoffReason: row.handoff_reason,
+    messages,
+    bookingDraft: row.booking_draft,
+  };
+}
+
+function toSettings(row: SettingsRow): AgentSettings {
+  return {
+    clinicId: row.clinic_id,
+    mode: row.mode,
+    language: row.language,
+    tone: row.tone,
+    greeting: row.greeting,
+    emergencyText: row.emergency_text,
+    remindersEnabled: row.reminders_enabled,
+    reminderLeadHours: row.reminder_lead_hours,
+  };
+}
+
+const SERVICE_COLUMNS = `id, clinic_id, name, aliases, description, agent_notes,
+  price_type, price_from, price_to, duration_minutes, is_active, referral`;
+
+const AVAILABILITY_COLUMNS = `id, clinic_id, day_of_week, enabled,
+  start_time::text as start_time, end_time::text as end_time,
+  break_start::text as break_start, break_end::text as break_end, slot_minutes`;
+
+const EXCEPTION_COLUMNS = `id, clinic_id, type,
+  start_date::text as start_date, end_date::text as end_date,
+  start_time::text as start_time, end_time::text as end_time, reason`;
+
+const CONVERSATION_COLUMNS = `id, clinic_id, patient_name, phone_masked, status,
+  intent, unread_count, handoff_reason, booking_draft, last_message_at`;
+
+const MESSAGE_COLUMNS = `id, clinic_id, conversation_id, role, body, external_id,
+  reply_to_external_id, reply_delivered_at, delivery_status, delivery_error, created_at`;
+
+/** Код нарушения исключающего ограничения в Postgres. */
+const EXCLUSION_VIOLATION = "23P01";
+
+export class PostgresDentalRepository implements DentalRepository {
+  async getClinic(clinicId: string): Promise<Clinic> {
+    const row = await queryOne<ClinicRow>(
+      `select id, name, timezone, currency, phone, address from clinics where id = $1`,
+      [clinicId],
+    );
+    if (!row) throw new Error("Клиника не найдена");
+    return toClinic(row);
+  }
+
+  async updateClinic(clinicId: string, patch: Partial<Clinic>): Promise<Clinic> {
+    const current = await this.getClinic(clinicId);
+    const next = { ...current, ...patch, id: clinicId };
+    const row = await queryOne<ClinicRow>(
+      `update clinics set name = $2, timezone = $3, currency = $4, phone = $5, address = $6
+        where id = $1
+        returning id, name, timezone, currency, phone, address`,
+      [clinicId, next.name, next.timezone, next.currency, next.phone, next.address],
+    );
+    if (!row) throw new Error("Клиника не найдена");
+    return toClinic(row);
+  }
+
+  async listServices(clinicId: string): Promise<DentalService[]> {
+    const rows = await query<ServiceRow>(
+      `select ${SERVICE_COLUMNS} from services where clinic_id = $1 order by name`,
+      [clinicId],
+    );
+    return rows.map(toService);
+  }
+
+  async updateService(
+    clinicId: string,
+    serviceId: string,
+    patch: Partial<DentalService>,
+  ): Promise<DentalService> {
+    const existing = (await this.listServices(clinicId)).find(
+      (item) => item.id === serviceId,
+    );
+    if (!existing) throw new Error("Услуга не найдена");
+    return this.upsertService(clinicId, {
+      ...existing,
+      ...patch,
+      id: serviceId,
+      clinicId,
+    });
+  }
+
+  async upsertService(
+    clinicId: string,
+    service: DentalService,
+  ): Promise<DentalService> {
+    const row = await queryOne<ServiceRow>(
+      `insert into services (id, clinic_id, name, aliases, description, agent_notes,
+                             price_type, price_from, price_to, duration_minutes,
+                             is_active, referral)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       on conflict (id) do update set
+         name = excluded.name,
+         aliases = excluded.aliases,
+         description = excluded.description,
+         agent_notes = excluded.agent_notes,
+         price_type = excluded.price_type,
+         price_from = excluded.price_from,
+         price_to = excluded.price_to,
+         duration_minutes = excluded.duration_minutes,
+         is_active = excluded.is_active,
+         referral = excluded.referral,
+         updated_at = now()
+       where services.clinic_id = $2
+       returning ${SERVICE_COLUMNS}`,
+      [
+        service.id,
+        clinicId,
+        service.name,
+        service.aliases ?? [],
+        service.description ?? "",
+        service.agentNotes ?? "",
+        service.priceType,
+        service.priceFrom,
+        service.priceTo,
+        service.durationMinutes,
+        service.isActive,
+        service.referral ? JSON.stringify(service.referral) : null,
+      ],
+    );
+    if (!row) throw new Error("Услуга принадлежит другой клинике");
+    return toService(row);
+  }
+
+  async listAvailability(clinicId: string): Promise<AvailabilityRule[]> {
+    const rows = await query<AvailabilityRow>(
+      `select ${AVAILABILITY_COLUMNS} from availability_rules
+        where clinic_id = $1 order by day_of_week`,
+      [clinicId],
+    );
+    return rows.map(toAvailability);
+  }
+
+  async updateAvailability(
+    clinicId: string,
+    ruleId: string,
+    patch: Partial<AvailabilityRule>,
+  ): Promise<AvailabilityRule> {
+    const existing = (await this.listAvailability(clinicId)).find(
+      (item) => item.id === ruleId,
+    );
+    if (!existing) throw new Error("Интервал не найден");
+    return this.upsertAvailabilityByDay(clinicId, {
+      ...existing,
+      ...patch,
+      id: ruleId,
+      clinicId,
+    });
+  }
+
+  async upsertAvailabilityByDay(
+    clinicId: string,
+    rule: AvailabilityRule,
+  ): Promise<AvailabilityRule> {
+    const row = await queryOne<AvailabilityRow>(
+      `insert into availability_rules (id, clinic_id, day_of_week, enabled,
+                                       start_time, end_time, break_start, break_end,
+                                       slot_minutes)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict (clinic_id, day_of_week) do update set
+         enabled = excluded.enabled,
+         start_time = excluded.start_time,
+         end_time = excluded.end_time,
+         break_start = excluded.break_start,
+         break_end = excluded.break_end,
+         slot_minutes = excluded.slot_minutes
+       returning ${AVAILABILITY_COLUMNS}`,
+      [
+        rule.id,
+        clinicId,
+        rule.dayOfWeek,
+        rule.enabled,
+        rule.startTime,
+        rule.endTime,
+        rule.breakStart,
+        rule.breakEnd,
+        rule.slotMinutes,
+      ],
+    );
+    if (!row) throw new Error("Не удалось сохранить интервал");
+    return toAvailability(row);
+  }
+
+  async listAvailabilityExceptions(
+    clinicId: string,
+  ): Promise<AvailabilityException[]> {
+    const rows = await query<ExceptionRow>(
+      `select ${EXCEPTION_COLUMNS} from availability_exceptions
+        where clinic_id = $1 order by start_date`,
+      [clinicId],
+    );
+    return rows.map(toException);
+  }
+
+  async addAvailabilityException(
+    clinicId: string,
+    input: NewAvailabilityException,
+  ): Promise<AvailabilityException> {
+    if (input.startDate > input.endDate) {
+      throw new Error("Дата начала должна быть раньше даты окончания");
+    }
+    return this.upsertAvailabilityException(clinicId, {
+      ...input,
+      id: randomUUID(),
+      clinicId,
+    });
+  }
+
+  async upsertAvailabilityException(
+    clinicId: string,
+    exception: AvailabilityException,
+  ): Promise<AvailabilityException> {
+    const row = await queryOne<ExceptionRow>(
+      `insert into availability_exceptions (id, clinic_id, type, start_date, end_date,
+                                            start_time, end_time, reason)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
+       on conflict (id) do update set
+         type = excluded.type,
+         start_date = excluded.start_date,
+         end_date = excluded.end_date,
+         start_time = excluded.start_time,
+         end_time = excluded.end_time,
+         reason = excluded.reason
+       where availability_exceptions.clinic_id = $2
+       returning ${EXCEPTION_COLUMNS}`,
+      [
+        exception.id,
+        clinicId,
+        exception.type,
+        exception.startDate,
+        exception.endDate,
+        exception.startTime ?? null,
+        exception.endTime ?? null,
+        exception.reason ?? "",
+      ],
+    );
+    if (!row) throw new Error("Исключение принадлежит другой клинике");
+    return toException(row);
+  }
+
+  async deleteAvailabilityException(clinicId: string, id: string): Promise<boolean> {
+    const rows = await query<{ id: string }>(
+      `delete from availability_exceptions where clinic_id = $1 and id = $2 returning id`,
+      [clinicId, id],
+    );
+    return rows.length > 0;
+  }
+
+  async listAppointments(clinicId: string): Promise<Appointment[]> {
+    const rows = await query<AppointmentRow>(
+      `select id, clinic_id, service_id, patient_name, patient_phone, starts_at,
+              ends_at, status, source, notes, reminder_sent_at, created_at
+         from appointments where clinic_id = $1 order by starts_at`,
+      [clinicId],
+    );
+    return rows.map(toAppointment);
+  }
+
+  async createAppointment(
+    clinicId: string,
+    input: NewAppointment,
+  ): Promise<Appointment> {
+    try {
+      const row = await queryOne<AppointmentRow>(
+        `insert into appointments (id, clinic_id, service_id, patient_name,
+                                   patient_phone, starts_at, ends_at, status, source,
+                                   notes, reminder_sent_at)
+         values ($1, $2, $3, $4, $5, $6, $7, 'confirmed', $8, $9, $10)
+         returning id, clinic_id, service_id, patient_name, patient_phone, starts_at,
+                   ends_at, status, source, notes, reminder_sent_at, created_at`,
+        [
+          randomUUID(),
+          clinicId,
+          input.serviceId,
+          input.patientName,
+          input.patientPhone,
+          input.startsAt,
+          input.endsAt,
+          input.source,
+          input.notes ?? null,
+          input.reminderSentAt ?? null,
+        ],
+      );
+      if (!row) throw new Error("Не удалось создать запись");
+      return toAppointment(row);
+    } catch (error) {
+      // Пересечение ловит ограничение базы, а не проверка приложения: вебхук и
+      // админка пишут параллельно, и «сначала select, потом insert» между ними
+      // оставляет окно на двойную запись.
+      if (
+        error instanceof Error &&
+        (error as { code?: string }).code === EXCLUSION_VIOLATION
+      ) {
+        throw new Error("Это время уже занято");
+      }
+      throw error;
+    }
+  }
+
+  async updateAppointment(
+    clinicId: string,
+    appointmentId: string,
+    patch: Pick<Partial<Appointment>, "notes" | "status">,
+  ): Promise<Appointment> {
+    // Отличать «поле не передали» от «передали null» обязательно: через
+    // coalesce администратор не смог бы стереть заметку к записи, и поведение
+    // разошлось бы с in-memory реализацией того же контракта.
+    const setNotes = "notes" in patch;
+    const setStatus = "status" in patch && patch.status !== undefined;
+
+    const row = await queryOne<AppointmentRow>(
+      `update appointments
+          set notes = case when $4 then $3 else notes end,
+              status = case when $6 then $5 else status end
+        where clinic_id = $1 and id = $2
+        returning id, clinic_id, service_id, patient_name, patient_phone, starts_at,
+                  ends_at, status, source, notes, reminder_sent_at, created_at`,
+      [
+        clinicId,
+        appointmentId,
+        patch.notes ?? null,
+        setNotes,
+        patch.status ?? null,
+        setStatus,
+      ],
+    );
+    if (!row) throw new Error("Запись не найдена");
+    return toAppointment(row);
+  }
+
+  async markReminderSent(
+    clinicId: string,
+    appointmentId: string,
+    sentAt: string,
+  ): Promise<Appointment> {
+    const row = await queryOne<AppointmentRow>(
+      `update appointments set reminder_sent_at = $3
+        where clinic_id = $1 and id = $2
+        returning id, clinic_id, service_id, patient_name, patient_phone, starts_at,
+                  ends_at, status, source, notes, reminder_sent_at, created_at`,
+      [clinicId, appointmentId, sentAt],
+    );
+    if (!row) throw new Error("Запись не найдена");
+    return toAppointment(row);
+  }
+
+  private async messagesFor(
+    clinicId: string,
+    conversationIds: string[],
+  ): Promise<Map<string, Message[]>> {
+    const grouped = new Map<string, Message[]>();
+    if (conversationIds.length === 0) return grouped;
+
+    const rows = await query<MessageRow>(
+      `select ${MESSAGE_COLUMNS} from messages
+        where clinic_id = $1 and conversation_id = any($2::text[])
+        order by created_at, id`,
+      [clinicId, conversationIds],
+    );
+
+    for (const row of rows) {
+      const list = grouped.get(row.conversation_id) ?? [];
+      list.push(toMessage(row));
+      grouped.set(row.conversation_id, list);
+    }
+    return grouped;
+  }
+
+  async listConversations(clinicId: string): Promise<Conversation[]> {
+    const rows = await query<ConversationRow>(
+      `select ${CONVERSATION_COLUMNS} from conversations
+        where clinic_id = $1 order by last_message_at desc`,
+      [clinicId],
+    );
+    // Сообщения берутся одним запросом на все диалоги, а не по запросу на диалог:
+    // иначе список из полусотни переписок превращается в полсотни round-trip'ов
+    // до базы на каждое открытие админки.
+    const messages = await this.messagesFor(
+      clinicId,
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => toConversation(row, messages.get(row.id) ?? []));
+  }
+
+  async getConversation(
+    clinicId: string,
+    conversationId: string,
+  ): Promise<Conversation | undefined> {
+    const row = await queryOne<ConversationRow>(
+      `select ${CONVERSATION_COLUMNS} from conversations
+        where clinic_id = $1 and id = $2`,
+      [clinicId, conversationId],
+    );
+    if (!row) return undefined;
+    const messages = await this.messagesFor(clinicId, [conversationId]);
+    return toConversation(row, messages.get(conversationId) ?? []);
+  }
+
+  async ensureConversation(
+    clinicId: string,
+    conversationId: string,
+    patientName: string,
+    phoneMasked: string,
+  ): Promise<Conversation> {
+    // `on conflict do nothing` вместо «проверить и вставить»: два сообщения от
+    // одного пациента могут прийти одновременно в разные инстансы.
+    await query(
+      `insert into conversations (id, clinic_id, patient_name, phone_masked, status,
+                                  intent, unread_count, last_message_at)
+       values ($1, $2, $3, $4, 'agent_active', 'Новый запрос', 0, now())
+       on conflict (clinic_id, id) do nothing`,
+      [conversationId, clinicId, patientName, phoneMasked],
+    );
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    return conversation;
+  }
+
+  async addMessage(
+    clinicId: string,
+    conversationId: string,
+    message: NewMessage,
+  ): Promise<Message> {
+    return transaction(async (client) => {
+      const inserted = await client.query<MessageRow>(
+        `insert into messages (id, clinic_id, conversation_id, role, body, external_id,
+                               reply_to_external_id, reply_delivered_at,
+                               delivery_status, delivery_error)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         returning ${MESSAGE_COLUMNS}`,
+        [
+          randomUUID(),
+          clinicId,
+          conversationId,
+          message.role,
+          message.body,
+          message.externalId ?? null,
+          message.replyToExternalId ?? null,
+          message.replyDeliveredAt ?? null,
+          message.deliveryStatus ?? null,
+          message.deliveryError ?? null,
+        ],
+      );
+
+      const row = inserted.rows[0];
+      if (!row) throw new Error("Не удалось сохранить сообщение");
+
+      // Счётчик непрочитанных и время последнего сообщения двигаются в одной
+      // транзакции со вставкой: иначе админка успевает показать диалог без
+      // сообщения, ради которого он поднялся наверх списка.
+      await client.query(
+        `update conversations
+            set last_message_at = $3,
+                unread_count = unread_count + case when $4 then 1 else 0 end
+          where clinic_id = $1 and id = $2`,
+        [clinicId, conversationId, row.created_at, message.role === "patient"],
+      );
+
+      return toMessage(row);
+    });
+  }
+
+  async getMessage(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<Message | null> {
+    const row = await queryOne<MessageRow>(
+      `select ${MESSAGE_COLUMNS} from messages
+        where clinic_id = $1 and conversation_id = $2 and id = $3`,
+      [clinicId, conversationId, messageId],
+    );
+    return row ? toMessage(row) : null;
+  }
+
+  async findReplyMessage(
+    clinicId: string,
+    externalId: string,
+  ): Promise<Message | null> {
+    const row = await queryOne<MessageRow>(
+      `select ${MESSAGE_COLUMNS} from messages
+        where clinic_id = $1 and role = 'agent' and reply_to_external_id = $2
+        order by created_at desc, id desc limit 1`,
+      [clinicId, externalId],
+    );
+    return row ? toMessage(row) : null;
+  }
+
+  async setMessageDelivery(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+    delivery: MessageDeliveryPatch,
+  ): Promise<Message | null> {
+    const row = await queryOne<MessageRow>(
+      `update messages set delivery_status = $4, delivery_error = $5
+        where clinic_id = $1 and conversation_id = $2 and id = $3
+        returning ${MESSAGE_COLUMNS}`,
+      [clinicId, conversationId, messageId, delivery.status, delivery.error ?? null],
+    );
+    return row ? toMessage(row) : null;
+  }
+
+  async hasExternalMessage(clinicId: string, externalId: string): Promise<boolean> {
+    const row = await queryOne<{ id: string }>(
+      `select id from messages where clinic_id = $1 and external_id = $2 limit 1`,
+      [clinicId, externalId],
+    );
+    return row !== null;
+  }
+
+  async hasDeliveredExternalReply(
+    clinicId: string,
+    externalId: string,
+  ): Promise<boolean> {
+    const row = await queryOne<{ id: string }>(
+      `select id from messages
+        where clinic_id = $1 and external_id = $2 and reply_delivered_at is not null
+        limit 1`,
+      [clinicId, externalId],
+    );
+    return row !== null;
+  }
+
+  async markExternalReplyDelivered(
+    clinicId: string,
+    externalId: string,
+    deliveredAt = new Date().toISOString(),
+  ): Promise<boolean> {
+    const rows = await query<{ id: string }>(
+      `update messages set reply_delivered_at = $3
+        where clinic_id = $1 and external_id = $2
+        returning id`,
+      [clinicId, externalId, deliveredAt],
+    );
+    return rows.length > 0;
+  }
+
+  private async setConversationStatus(
+    clinicId: string,
+    conversationId: string,
+    fields: {
+      status: Conversation["status"];
+      handoffReason?: string | null;
+      resetUnread?: boolean;
+    },
+  ): Promise<Conversation> {
+    const rows = await query<{ id: string }>(
+      `update conversations
+          set status = $3,
+              handoff_reason = $4,
+              unread_count = case when $5 then 0 else unread_count end
+        where clinic_id = $1 and id = $2
+        returning id`,
+      [
+        clinicId,
+        conversationId,
+        fields.status,
+        fields.handoffReason ?? null,
+        fields.resetUnread ?? false,
+      ],
+    );
+    if (rows.length === 0) throw new Error("Диалог не найден");
+
+    const conversation = await this.getConversation(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    return conversation;
+  }
+
+  async markHandoff(clinicId: string, conversationId: string, reason: string) {
+    await this.setConversationStatus(clinicId, conversationId, {
+      status: "waiting_human",
+      handoffReason: reason,
+    });
+  }
+
+  async takeConversation(clinicId: string, conversationId: string) {
+    return this.setConversationStatus(clinicId, conversationId, {
+      status: "human_active",
+      handoffReason: null,
+      resetUnread: true,
+    });
+  }
+
+  async releaseConversation(clinicId: string, conversationId: string) {
+    return this.setConversationStatus(clinicId, conversationId, {
+      status: "agent_active",
+      handoffReason: null,
+    });
+  }
+
+  async updateConversationIntent(
+    clinicId: string,
+    conversationId: string,
+    intent: string,
+  ): Promise<void> {
+    await query(
+      `update conversations set intent = $3 where clinic_id = $1 and id = $2`,
+      [clinicId, conversationId, intent],
+    );
+  }
+
+  async setBookingDraft(
+    clinicId: string,
+    conversationId: string,
+    draft: Omit<BookingDraft, "updatedAt">,
+  ): Promise<BookingDraft> {
+    const created: BookingDraft = {
+      ...draft,
+      offeredSlots: draft.offeredSlots.map((slot) => ({ ...slot })),
+      updatedAt: new Date().toISOString(),
+    };
+    const rows = await query<{ id: string }>(
+      `update conversations set booking_draft = $3
+        where clinic_id = $1 and id = $2 returning id`,
+      [clinicId, conversationId, JSON.stringify(created)],
+    );
+    if (rows.length === 0) throw new Error("Диалог не найден");
+    return created;
+  }
+
+  async clearBookingDraft(clinicId: string, conversationId: string): Promise<void> {
+    await query(
+      `update conversations set booking_draft = null where clinic_id = $1 and id = $2`,
+      [clinicId, conversationId],
+    );
+  }
+
+  async getAgentSettings(clinicId: string): Promise<AgentSettings> {
+    const row = await queryOne<SettingsRow>(
+      `select clinic_id, mode, language, tone, greeting, emergency_text,
+              reminders_enabled, reminder_lead_hours
+         from clinic_settings where clinic_id = $1`,
+      [clinicId],
+    );
+    if (!row) throw new Error("Настройки не найдены");
+    return toSettings(row);
+  }
+
+  async updateAgentSettings(
+    clinicId: string,
+    patch: Partial<AgentSettings>,
+  ): Promise<AgentSettings> {
+    const current = await this.getAgentSettings(clinicId);
+    const next = { ...current, ...patch, clinicId };
+    const row = await queryOne<SettingsRow>(
+      `update clinic_settings
+          set mode = $2, language = $3, tone = $4, greeting = $5,
+              emergency_text = $6, reminders_enabled = $7, reminder_lead_hours = $8,
+              updated_at = now()
+        where clinic_id = $1
+        returning clinic_id, mode, language, tone, greeting, emergency_text,
+                  reminders_enabled, reminder_lead_hours`,
+      [
+        clinicId,
+        next.mode,
+        next.language,
+        next.tone,
+        next.greeting,
+        next.emergencyText,
+        next.remindersEnabled,
+        next.reminderLeadHours,
+      ],
+    );
+    if (!row) throw new Error("Настройки не найдены");
+    return toSettings(row);
+  }
+
+  async resetSandbox(
+    clinicId: string,
+    clinic: Clinic,
+    settings: AgentSettings,
+    options: { clearActivity: boolean },
+  ): Promise<void> {
+    assertSandbox(clinicId);
+    await transaction(async (client) => {
+      // Две вкладки с открытой страницей проверки готовят песочницу
+      // одновременно. Блокировка выстраивает их в очередь, иначе один вызов
+      // удаляет справочные строки, пока другой их вставляет.
+      await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [clinicId]);
+
+      await client.query(
+        `insert into clinics (id, name, timezone, currency, phone, address)
+         values ($1, $2, $3, $4, $5, $6)
+         on conflict (id) do update set
+           name = excluded.name,
+           timezone = excluded.timezone,
+           currency = excluded.currency,
+           phone = excluded.phone,
+           address = excluded.address`,
+        [
+          clinicId,
+          clinic.name,
+          clinic.timezone,
+          clinic.currency,
+          clinic.phone,
+          clinic.address,
+        ],
+      );
+
+      await client.query(
+        `insert into clinic_settings (clinic_id, mode, language, tone, greeting,
+                                      emergency_text, reminders_enabled,
+                                      reminder_lead_hours)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict (clinic_id) do update set
+           mode = excluded.mode,
+           language = excluded.language,
+           tone = excluded.tone,
+           greeting = excluded.greeting,
+           emergency_text = excluded.emergency_text,
+           reminders_enabled = excluded.reminders_enabled,
+           reminder_lead_hours = excluded.reminder_lead_hours,
+           updated_at = now()`,
+        [
+          clinicId,
+          settings.mode,
+          settings.language,
+          settings.tone,
+          settings.greeting,
+          settings.emergencyText,
+          // Напоминания в песочнице выключены: планировщик ходит по рабочей
+          // клинике, а тестовому пациенту слать нечего.
+          false,
+          settings.reminderLeadHours,
+        ],
+      );
+
+      // Справочные данные всегда перезаписываются копией из рабочей клиники,
+      // поэтому удалённая там услуга не остаётся жить в проверке.
+      await client.query(`delete from services where clinic_id = $1`, [clinicId]);
+      await client.query(`delete from availability_rules where clinic_id = $1`, [
+        clinicId,
+      ]);
+      await client.query(`delete from availability_exceptions where clinic_id = $1`, [
+        clinicId,
+      ]);
+
+      if (options.clearActivity) {
+        // Сообщения уходят каскадом вместе с диалогами.
+        await client.query(`delete from conversations where clinic_id = $1`, [clinicId]);
+        await client.query(`delete from appointments where clinic_id = $1`, [clinicId]);
+      }
+    });
+  }
+
+  async getDashboard(clinicId: string): Promise<DashboardSummary> {
+    const [clinic, conversations, appointments, services, availability, settings] =
+      await Promise.all([
+        this.getClinic(clinicId),
+        this.listConversations(clinicId),
+        this.listAppointments(clinicId),
+        this.listServices(clinicId),
+        this.listAvailability(clinicId),
+        this.getAgentSettings(clinicId),
+      ]);
+    return buildDashboard(
+      clinic,
+      conversations,
+      appointments,
+      services,
+      availability,
+      settings,
+    );
+  }
+}
+
+/**
+ * Создаёт клинику, график и настройки, если их ещё нет.
+ * Идемпотентно: повторный запуск ничего не перезаписывает.
+ */
+export async function bootstrapClinic(clinicId: string): Promise<void> {
+  const clinic = defaultClinic();
+  await query(
+    `insert into clinics (id, name, timezone, currency, phone, address)
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict (id) do nothing`,
+    [clinicId, clinic.name, clinic.timezone, clinic.currency, clinic.phone, clinic.address],
+  );
+
+  const settings = defaultAgentSettings();
+  await query(
+    `insert into clinic_settings (clinic_id, mode, language, tone, greeting,
+                                  emergency_text, reminders_enabled, reminder_lead_hours)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)
+     on conflict (clinic_id) do nothing`,
+    [
+      clinicId,
+      settings.mode,
+      settings.language,
+      settings.tone,
+      settings.greeting,
+      settings.emergencyText,
+      settings.remindersEnabled,
+      settings.reminderLeadHours,
+    ],
+  );
+
+  for (const rule of defaultAvailability()) {
+    await query(
+      `insert into availability_rules (id, clinic_id, day_of_week, enabled,
+                                       start_time, end_time, break_start, break_end,
+                                       slot_minutes)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict (clinic_id, day_of_week) do nothing`,
+      [
+        rule.id,
+        clinicId,
+        rule.dayOfWeek,
+        rule.enabled,
+        rule.startTime,
+        rule.endTime,
+        rule.breakStart,
+        rule.breakEnd,
+        rule.slotMinutes,
+      ],
+    );
+  }
+}

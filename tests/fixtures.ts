@@ -1,3 +1,18 @@
+/**
+ * Демонстрационная клиника для тестов.
+ *
+ * Раньше эти данные лежали в `src/lib/data/seed.ts` и попадали в прод: после
+ * каждого деплоя владелец видел вымышленных пациентов вместо своих переписок.
+ * Теперь прод стартует с пустой клиники (`emptyClinicData`), а этот набор
+ * существует только ради тестов — они опираются на конкретные услуги, цены и
+ * занятые интервалы.
+ */
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
+import { resetMemoryStore } from "@/lib/data/memory-repository";
+import type { ClinicData } from "@/lib/data/defaults";
+import { authStore } from "@/lib/auth/store";
+import { hashPassword } from "@/lib/auth/password";
+import { createSessionToken, sessionCookieHeader } from "@/lib/auth/session";
 import type {
   AgentSettings,
   Appointment,
@@ -9,7 +24,6 @@ import type {
 } from "@/lib/domain-types";
 import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
 
-export const DEMO_CLINIC_ID = "clinic_demo";
 
 function isoWithOffset(days: number, time: string): string {
   const date = new Date();
@@ -23,19 +37,10 @@ function isoWithOffset(days: number, time: string): string {
   return `${datePart}T${time}:00+05:00`;
 }
 
-export interface SeedData {
-  clinic: Clinic;
-  services: DentalService[];
-  availability: AvailabilityRule[];
-  availabilityExceptions: AvailabilityException[];
-  appointments: Appointment[];
-  conversations: Conversation[];
-  agentSettings: AgentSettings;
-}
 
-export function createSeedData(): SeedData {
+export function demoClinicData(): ClinicData {
   const clinic: Clinic = {
-    id: DEMO_CLINIC_ID,
+    id: PRIMARY_CLINIC_ID,
     name: "Семейная стоматология",
     timezone: "Asia/Almaty",
     currency: "KZT",
@@ -278,12 +283,37 @@ export function createSeedData(): SeedData {
   const availabilityExceptions: AvailabilityException[] = [];
 
   return {
-    clinic,
+    clinics: [clinic],
     services,
     availability,
     availabilityExceptions,
     appointments,
     conversations,
-    agentSettings,
+    agentSettings: [agentSettings],
   };
+}
+
+
+/** Ставит демо-клинику в in-memory хранилище. Вызывается из `beforeEach`. */
+export function installDemoClinic(): ClinicData {
+  return resetMemoryStore(demoClinicData());
+}
+
+/**
+ * Вход в админку для тестов маршрутов.
+ *
+ * Возвращает значение заголовка `Cookie`: обработчики читают сессию из запроса,
+ * поэтому проверять их можно как обычные функции, без контекста запроса Next.
+ */
+export async function signedInCookie(): Promise<string> {
+  const store = authStore();
+  const email = "owner@dentalflow.test";
+  const user =
+    (await store.findUserByEmail(email)) ??
+    (await store.createUser({
+      email,
+      passwordHash: await hashPassword("тестовый-пароль-12345"),
+    }));
+  const { token } = await createSessionToken(user);
+  return sessionCookieHeader(token);
 }

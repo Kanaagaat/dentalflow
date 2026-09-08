@@ -60,7 +60,7 @@ export const exceptionInputSchema = z.object({
 export const agentSettingsSchema = z.object({
   mode: z.enum(["draft", "auto", "paused"]),
   tone: z.enum(["friendly", "neutral", "formal"]),
-  language: z.enum(["ru", "en", "kk"]),
+  language: z.enum(["ru", "en", "kk", "ru_kk"]),
   greetingText: z.string().min(1).max(1000),
   emergencyText: z.string().min(1).max(1000),
 })

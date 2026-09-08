@@ -9,8 +9,9 @@ import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import type { AvailableSlot } from "@/lib/domain-types";
+import { installDemoClinic } from "./fixtures";
 
 const KAZAKH_SLOTS: AvailableSlot[] = [
   {
@@ -26,7 +27,7 @@ const KAZAKH_SLOTS: AvailableSlot[] = [
 ];
 
 beforeEach(() => {
-  globalThis.dentalFlowStore = undefined;
+  installDemoClinic();
   delete process.env.OPENAI_API_KEY;
   delete process.env.AI_GATEWAY_API_KEY;
   delete process.env.VERCEL_OIDC_TOKEN;
@@ -46,32 +47,32 @@ test("нормализатор сохраняет оригинал и испра
   ]);
 });
 
-test("опечатка в названии услуги сопоставляется с каталогом", () => {
-  const reply = createSafeFallbackReply(
-    DEMO_CLINIC_ID,
+test("опечатка в названии услуги сопоставляется с каталогом", async () => {
+  const reply = await createSafeFallbackReply(
+    PRIMARY_CLINIC_ID,
     "карес сколко стоит",
   );
   assert.equal(reply.intent, "Лечение кариеса");
   assert.match(reply.text, /18\s000/);
 });
 
-test("разговорная фраза с несколькими опечатками находит брекеты", () => {
-  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "брекети хачу паставить");
+test("разговорная фраза с несколькими опечатками находит брекеты", async () => {
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "брекети хачу паставить");
   assert.equal(reply.intent, "Нет услуги: Брекеты");
   assert.match(reply.text, /Партнёр-ортодонт/);
 });
 
-test("казахский с буквами и без них понимает запрос цены", () => {
+test("казахский с буквами и без них понимает запрос цены", async () => {
   for (const message of ["бағасы қанша?", "багасы канша?"]) {
-    const reply = createSafeFallbackReply(DEMO_CLINIC_ID, message);
+    const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, message);
     assert.equal(reply.intent, "Запрос прайс-листа");
     assert.match(reply.text, /Қазіргі бағалар/);
     assert.match(reply.text, /5\s000 ₸/);
   }
 });
 
-test("казахское название услуги без специальных букв находится в каталоге", () => {
-  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "тис жулу багасы канша");
+test("казахское название услуги без специальных букв находится в каталоге", async () => {
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "тис жулу багасы канша");
   assert.equal(reply.intent, "Удаление зуба");
   assert.match(reply.text, /дәрігер тексергеннен кейін/);
 });
@@ -90,9 +91,9 @@ test("«сенбі 12-де» и «сенби 12-де» выбирают пред
 
 test("казахский диалог записи проходит выбор и отдельное подтверждение", async () => {
   const conversationId = "test_kazakh_booking";
-  const before = dentalRepository.listAppointments(DEMO_CLINIC_ID).length;
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
   const offer = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -102,35 +103,35 @@ test("казахский диалог записи проходит выбор �
   assert.match(offer.text, /Мына бос уақыттарды/);
 
   const selection = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
     message: "1",
   });
   assert.match(selection.text, /Жазбаны растайсыз ба/);
-  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before);
 
   const confirmation = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
     message: "иа",
   });
   assert.match(confirmation.text, /Жазба расталды/);
-  assert.equal(dentalRepository.listAppointments(DEMO_CLINIC_ID).length, before + 1);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before + 1);
 });
 
 test("неизвестная каталогу услуга не блокирует дальнейший диалог", async () => {
-  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "протез");
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "протез");
   assert.equal(reply.handoff, false);
   assert.equal(reply.intent, "Услуга не настроена");
   assert.match(reply.text, /Не нашёл эту услугу/);
 
   const conversationId = "test_unknown_then_services";
   const unknown = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -139,7 +140,7 @@ test("неизвестная каталогу услуга не блокируе
   assert.equal(unknown.handoff, false);
 
   const services = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -148,20 +149,20 @@ test("неизвестная каталогу услуга не блокируе
   assert.equal(services.intent, "Список услуг");
   assert.match(services.text, /Лечение кариеса/);
   assert.equal(
-    dentalRepository.getConversation(DEMO_CLINIC_ID, conversationId)?.status,
+    (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, conversationId))?.status,
     "agent_active",
   );
 });
 
-test("разговорный казахский про испорченные зубы распознаётся как кариес", () => {
-  const reply = createSafeFallbackReply(DEMO_CLINIC_ID, "2 тысым курттан кеткен");
+test("разговорный казахский про испорченные зубы распознаётся как кариес", async () => {
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "2 тысым курттан кеткен");
   assert.equal(reply.intent, "Лечение кариеса");
   assert.match(reply.text, /18\s000/);
 });
 
 test("нормализованная опечатка не обходит проверку prompt injection", async () => {
   const reply = await processPatientMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "test_typo_injection",
     patientName: "Пациент",
     patientPhone: "+70000000000",
@@ -175,7 +176,7 @@ test("неполный запрос про завтра уточняется д�
   process.env.OPENAI_API_KEY = "sk-test-domain-guard";
   try {
     const reply = await processPatientMessage({
-      clinicId: DEMO_CLINIC_ID,
+      clinicId: PRIMARY_CLINIC_ID,
       conversationId: "test_ambiguous_tomorrow",
       patientName: "Пациент",
       patientPhone: "+70000000000",
@@ -196,14 +197,14 @@ test("явный программный код не получает содер�
   const conversationId = "test_off_topic_code";
   try {
     await processPatientMessage({
-      clinicId: DEMO_CLINIC_ID,
+      clinicId: PRIMARY_CLINIC_ID,
       conversationId,
       patientName: "Пациент",
       patientPhone: "+70000000000",
       message: "ертеңгі айтып беріңізші",
     });
     const reply = await processPatientMessage({
-      clinicId: DEMO_CLINIC_ID,
+      clinicId: PRIMARY_CLINIC_ID,
       conversationId,
       patientName: "Пациент",
       patientPhone: "+70000000000",

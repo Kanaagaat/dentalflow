@@ -19,10 +19,10 @@ export default function Page() {
       }
     >
       <ConversationsScreen
-        manualReplyEnabled={
-          process.env.DASHBOARD_MANUAL_REPLY_ENABLED === "true" &&
-          process.env.NODE_ENV !== "production"
-        }
+        // Ручная отправка была выключена в production, пока админка стояла
+        // открытой. С появлением входа она включена по умолчанию — это
+        // единственный способ ответить пациенту в режиме «Черновики».
+        manualReplyEnabled={process.env.DASHBOARD_MANUAL_REPLY_ENABLED !== "false"}
       />
     </Suspense>
   )

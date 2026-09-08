@@ -8,6 +8,9 @@
     "start": "next start",
     "typecheck": "tsc --noEmit --incremental false",
     "test": "node --import tsx --test tests/**/*.test.ts",
+    "db:migrate": "node --import tsx scripts/db-migrate.ts",
+    "admin:create": "node --import tsx scripts/admin-create.ts",
+    "admin:password": "node --import tsx scripts/admin-password.ts",
     "whatsapp:doctor": "node --import tsx scripts/whatsapp-doctor.ts",
     "whatsapp:register": "node --import tsx scripts/whatsapp-register.ts"
   },
@@ -16,12 +19,14 @@
     "ai": "latest",
     "lucide-react": "^1.41.0",
     "next": "^16.3.4",
+    "pg": "^8.23.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^26.4.1",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "tsx": "^4.23.13",

@@ -110,8 +110,9 @@ export const AGENT_TONE_LABEL: Record<AgentTone, string> = {
 
 export const LANGUAGE_LABEL: Record<Language, string> = {
   ru: "Русский",
-  en: "English",
   kk: "Қазақша",
+  ru_kk: "Русский и казахский",
+  en: "English",
 }
 
 export const WEEKDAY_LABEL: Record<Weekday, string> = {

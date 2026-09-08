@@ -1,16 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { availabilityRulesSchema } from "../_schemas"
-import { getSchedule, updateScheduleRules } from "../_store"
-import { syncDashboardExceptions, syncDashboardSchedule } from "@/lib/dashboard-sync"
+import { getDashboardSchedule, saveDashboardSchedule } from "@/lib/dashboard-catalog"
+import { requireSession } from "@/lib/auth/guard"
 
-export async function GET() {
-  const schedule = getSchedule()
-  syncDashboardSchedule(schedule.rules)
-  syncDashboardExceptions(schedule.exceptions)
-  return NextResponse.json(schedule)
+export async function GET(request: Request) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
+  return NextResponse.json(await getDashboardSchedule())
 }
 
 export async function PUT(request: NextRequest) {
+  const { denied } = await requireSession(request)
+  if (denied) return denied
+
   const parsed = availabilityRulesSchema.safeParse(await request.json())
   if (!parsed.success) {
     return NextResponse.json(
@@ -29,7 +32,5 @@ export async function PUT(request: NextRequest) {
     )
   }
 
-  const schedule = updateScheduleRules(parsed.data.rules)
-  syncDashboardSchedule(schedule.rules)
-  return NextResponse.json(schedule)
+  return NextResponse.json(await saveDashboardSchedule(parsed.data.rules))
 }

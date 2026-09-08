@@ -1,5 +1,5 @@
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import type {
   Appointment as DashboardAppointment,
   ConversationDetail,
@@ -12,6 +12,7 @@ import type {
 import type {
   Appointment,
   Conversation,
+  DentalService,
   Message,
 } from "@/lib/domain-types";
 
@@ -26,10 +27,28 @@ function handoffReason(reason: string | null): HandoffReason | null {
   return "low_confidence";
 }
 
+/**
+ * Через сколько молчания обращение считается потерянным.
+ *
+ * Двое суток — граница, после которой пациент почти наверняка записался в другую
+ * клинику. Метрика существует ради одного вопроса владельца: сколько обращений
+ * ушло, пока никто не ответил.
+ */
+const LOST_AFTER_MS = 48 * 60 * 60_000;
+
+function isLost(conversation: Conversation): boolean {
+  if (conversation.status === "resolved") return false;
+  // Потерян не «давний» диалог, а тот, где последним написал пациент и ответа
+  // не было. Диалог, закончившийся ответом клиники, потерянным не считается.
+  if (conversation.messages.at(-1)?.role !== "patient") return false;
+  return Date.now() - new Date(conversation.lastMessageAt).getTime() > LOST_AFTER_MS;
+}
+
 function conversationStatus(conversation: Conversation): ConversationStatus {
+  if (conversation.status === "resolved") return "resolved";
+  if (isLost(conversation)) return "lost";
   if (conversation.status === "waiting_human") return "needs_human";
   if (conversation.status === "human_active") return "human_active";
-  if (conversation.status === "resolved") return "resolved";
   if (conversation.unreadCount > 0) return "new";
   return "agent_active";
 }
@@ -77,13 +96,12 @@ export function mapCoreConversation(conversation: Conversation): ConversationDet
   };
 }
 
-export function listDashboardConversations(filters?: {
+export async function listDashboardConversations(filters?: {
   status?: ConversationStatus | "all";
   query?: string;
-}): ConversationSummary[] {
+}): Promise<ConversationSummary[]> {
   const query = filters?.query?.trim().toLocaleLowerCase("ru-RU") ?? "";
-  return dentalRepository
-    .listConversations(DEMO_CLINIC_ID)
+  return (await dentalRepository.listConversations(PRIMARY_CLINIC_ID))
     .map(mapCoreConversationSummary)
     .filter((item) => !filters?.status || filters.status === "all" || item.status === filters.status)
     .filter(
@@ -94,15 +112,36 @@ export function listDashboardConversations(filters?: {
     );
 }
 
-export function getDashboardConversation(id: string): ConversationDetail | null {
-  const conversation = dentalRepository.getConversation(DEMO_CLINIC_ID, id);
+export async function getDashboardConversation(id: string): Promise<ConversationDetail | null> {
+  const conversation = await dentalRepository.getConversation(PRIMARY_CLINIC_ID, id);
   return conversation ? mapCoreConversation(conversation) : null;
 }
 
-export function mapCoreAppointment(appointment: Appointment): DashboardAppointment {
-  const service = dentalRepository
-    .listServices(DEMO_CLINIC_ID)
-    .find((item) => item.id === appointment.serviceId);
+/**
+ * Справочные данные для отображения записей.
+ *
+ * Загружаются один раз на список, а не на каждую запись: против Postgres
+ * обращение внутри `map` превращает календарь из двадцати приёмов в сорок
+ * отдельных запросов к базе.
+ */
+export interface AppointmentLookup {
+  services: DentalService[];
+  remindersEnabled: boolean;
+}
+
+export async function loadAppointmentLookup(): Promise<AppointmentLookup> {
+  const [services, settings] = await Promise.all([
+    dentalRepository.listServices(PRIMARY_CLINIC_ID),
+    dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID),
+  ]);
+  return { services, remindersEnabled: settings.remindersEnabled };
+}
+
+export function mapCoreAppointment(
+  appointment: Appointment,
+  lookup: AppointmentLookup,
+): DashboardAppointment {
+  const service = lookup.services.find((item) => item.id === appointment.serviceId);
   return {
     id: appointment.id,
     patientName: appointment.patientName,
@@ -114,7 +153,7 @@ export function mapCoreAppointment(appointment: Appointment): DashboardAppointme
     status: appointment.status,
     source: appointment.source === "whatsapp" ? "agent" : "manual",
     notes: appointment.notes ?? null,
-    reminderStatus: !dentalRepository.getAgentSettings(DEMO_CLINIC_ID).remindersEnabled
+    reminderStatus: !lookup.remindersEnabled
       ? "disabled"
       : appointment.reminderSentAt
         ? "sent"
@@ -122,22 +161,26 @@ export function mapCoreAppointment(appointment: Appointment): DashboardAppointme
   };
 }
 
-export function listDashboardAppointments(): DashboardAppointment[] {
-  return dentalRepository
-    .listAppointments(DEMO_CLINIC_ID)
+export async function listDashboardAppointments(): Promise<DashboardAppointment[]> {
+  const [appointments, lookup] = await Promise.all([
+    dentalRepository.listAppointments(PRIMARY_CLINIC_ID),
+    loadAppointmentLookup(),
+  ]);
+  return appointments
     .toSorted((left, right) => left.startsAt.localeCompare(right.startsAt))
-    .map(mapCoreAppointment);
+    .map((appointment) => mapCoreAppointment(appointment, lookup));
 }
 
-export function getDashboardOverview(): Overview {
-  const conversations = listDashboardConversations();
-  const appointments = listDashboardAppointments().filter(
+export async function getDashboardOverview(): Promise<Overview> {
+  const conversations = await listDashboardConversations();
+  const appointments = (await listDashboardAppointments()).filter(
     (item) => item.status !== "cancelled" && new Date(item.end).getTime() > Date.now(),
   );
   return {
     newConversationsCount: conversations.filter((item) => item.status === "new").length,
-    // Baseline measured manually before the pilot. Live loss metrics replace it after launch.
-    lostConversationsCount: 6,
+    // Раньше здесь стояла шестёрка, измеренная вручную до пилота. На экране она
+    // выглядела как живая метрика и не менялась ни при каких действиях владельца.
+    lostConversationsCount: conversations.filter((item) => item.status === "lost").length,
     handoffQueueCount: conversations.filter((item) => item.status === "needs_human").length,
     upcomingAppointments: appointments,
     handoffQueue: conversations.filter((item) => item.status === "needs_human"),

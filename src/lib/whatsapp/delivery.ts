@@ -34,14 +34,14 @@ export function draftReason(mode: AgentSettings["mode"]): string {
 }
 
 /** Помечает ответ как неотправленный черновик — это тоже результат. */
-export function recordDraft(input: {
+export async function recordDraft(input: {
   clinicId: string;
   conversationId: string;
   messageId: string;
   mode: AgentSettings["mode"];
-}): DeliveryOutcome {
+}): Promise<DeliveryOutcome> {
   const outcome: DeliveryOutcome = { status: "draft", error: draftReason(input.mode) };
-  dentalRepository.setMessageDelivery(
+  await dentalRepository.setMessageDelivery(
     input.clinicId,
     input.conversationId,
     input.messageId,
@@ -58,16 +58,16 @@ export function describeDeliveryFailure(
   return delivery.metaCode ? `${hint} Код Meta ${delivery.metaCode}.` : hint;
 }
 
-export function recordDeliveryResult(input: {
+export async function recordDeliveryResult(input: {
   clinicId: string;
   conversationId: string;
   messageId: string;
   delivery: WhatsAppDeliveryResult;
-}): DeliveryOutcome {
+}): Promise<DeliveryOutcome> {
   const outcome: DeliveryOutcome = input.delivery.sent
     ? { status: "sent", error: null }
     : { status: "failed", error: describeDeliveryFailure(input.delivery) };
-  dentalRepository.setMessageDelivery(
+  await dentalRepository.setMessageDelivery(
     input.clinicId,
     input.conversationId,
     input.messageId,
@@ -89,7 +89,7 @@ export async function deliverMessage(input: {
       status: "failed",
       error: "Глобальная пауза AGENT_DEFAULT_MODE=paused запрещает исходящие сообщения.",
     };
-    dentalRepository.setMessageDelivery(
+    await dentalRepository.setMessageDelivery(
       input.clinicId,
       input.conversationId,
       input.messageId,
@@ -98,7 +98,7 @@ export async function deliverMessage(input: {
     return outcome;
   }
 
-  const existing = dentalRepository.getMessage(
+  const existing = await dentalRepository.getMessage(
     input.clinicId,
     input.conversationId,
     input.messageId,
@@ -114,7 +114,7 @@ export async function deliverMessage(input: {
       status: "failed",
       error: `Телефон пациента не годится для отправки: ${input.to}. У демо-диалогов номер замаскирован.`,
     };
-    dentalRepository.setMessageDelivery(
+    await dentalRepository.setMessageDelivery(
       input.clinicId,
       input.conversationId,
       input.messageId,
@@ -128,5 +128,5 @@ export async function deliverMessage(input: {
     input.body,
     input.phoneNumberId || (process.env.WHATSAPP_PHONE_NUMBER_ID ?? ""),
   );
-  return recordDeliveryResult({ ...input, delivery });
+  return await recordDeliveryResult({ ...input, delivery });
 }

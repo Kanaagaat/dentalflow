@@ -70,7 +70,7 @@ export default function DataDeletionPage() {
         <footer className={styles.footer}>
           <Link href="/privacy">Политика конфиденциальности</Link>
           <Link href="/terms">Условия использования</Link>
-          <Link href="/pilot">Открыть DentalFlow</Link>
+          <Link href="/dashboard">Открыть DentalFlow</Link>
         </footer>
       </article>
     </main>

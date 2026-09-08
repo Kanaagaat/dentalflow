@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { getDashboardConversation } from "@/lib/dashboard-view";
 import { deliverMessage, draftReason, recordDraft } from "@/lib/whatsapp/delivery";
 import { POST as replyRoute } from "@/app/api/dashboard/conversations/[id]/reply/route";
 import type { NextRequest } from "next/server";
+import { installDemoClinic, signedInCookie } from "./fixtures";
 
 const CONVERSATION_ID = "wa_77001234567";
 const PHONE = "77001234567";
@@ -18,14 +19,14 @@ const ORIGINAL = {
   nodeEnv: process.env.NODE_ENV,
 };
 
-beforeEach(() => {
-  globalThis.dentalFlowStore = undefined;
+beforeEach(async () => {
+  installDemoClinic();
   delete process.env.AGENT_DEFAULT_MODE;
   delete process.env.WHATSAPP_ACCESS_TOKEN;
   delete process.env.WHATSAPP_PHONE_NUMBER_ID;
   if (ORIGINAL.nodeEnv === undefined) delete mutableEnv.NODE_ENV;
   else mutableEnv.NODE_ENV = ORIGINAL.nodeEnv;
-  dentalRepository.ensureConversation(DEMO_CLINIC_ID, CONVERSATION_ID, "Тест", PHONE);
+  await dentalRepository.ensureConversation(PRIMARY_CLINIC_ID, CONVERSATION_ID, "Тест", PHONE);
 });
 
 process.on("exit", () => {
@@ -37,29 +38,36 @@ process.on("exit", () => {
   if (ORIGINAL.nodeEnv !== undefined) mutableEnv.NODE_ENV = ORIGINAL.nodeEnv;
 });
 
-function addAgentMessage(body = "Ответ агента") {
-  return dentalRepository.addMessage(DEMO_CLINIC_ID, CONVERSATION_ID, {
+async function addAgentMessage(body = "Ответ агента") {
+  return await dentalRepository.addMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, {
     role: "agent",
     body,
   });
 }
 
-/** Route handlers Next.js — обычные функции: их можно вызвать напрямую. */
-function replyRequest(body: unknown) {
+/**
+ * Route handlers Next.js — обычные функции: их можно вызвать напрямую.
+ * Сессия передаётся заголовком `Cookie`, как её передал бы браузер.
+ */
+async function replyRequest(body: unknown, cookie?: string) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  const session = cookie ?? (await signedInCookie());
+  if (session) headers.cookie = session;
+
   return replyRoute(
     new Request("http://localhost/api/dashboard/conversations/x/reply", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify(body),
     }) as NextRequest,
     { params: Promise.resolve({ id: CONVERSATION_ID }) },
   );
 }
 
-test("режим черновиков виден в самом сообщении, а не только в логах", () => {
-  const message = addAgentMessage();
-  const outcome = recordDraft({
-    clinicId: DEMO_CLINIC_ID,
+test("режим черновиков виден в самом сообщении, а не только в логах", async () => {
+  const message = await addAgentMessage();
+  const outcome = await recordDraft({
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: CONVERSATION_ID,
     messageId: message.id,
     mode: "draft",
@@ -67,7 +75,7 @@ test("режим черновиков виден в самом сообщени�
 
   assert.equal(outcome.status, "draft");
   assert.match(outcome.error ?? "", /Черновики/);
-  const stored = dentalRepository.getMessage(DEMO_CLINIC_ID, CONVERSATION_ID, message.id);
+  const stored = await dentalRepository.getMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, message.id);
   assert.equal(stored?.deliveryStatus, "draft");
 });
 
@@ -83,13 +91,13 @@ test("причина называет AGENT_DEFAULT_MODE, когда режим 
 });
 
 test("глобальная пауза блокирует ручную исходящую отправку", async () => {
-  const message = addAgentMessage();
+  const message = await addAgentMessage();
   process.env.AGENT_DEFAULT_MODE = "paused";
   process.env.WHATSAPP_ACCESS_TOKEN = "EAAtest";
   process.env.WHATSAPP_PHONE_NUMBER_ID = "123";
 
   const outcome = await deliverMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: CONVERSATION_ID,
     messageId: message.id,
     to: PHONE,
@@ -101,9 +109,9 @@ test("глобальная пауза блокирует ручную исход
 });
 
 test("без токена отправка честно падает и причина сохраняется в диалоге", async () => {
-  const message = addAgentMessage();
+  const message = await addAgentMessage();
   const outcome = await deliverMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: CONVERSATION_ID,
     messageId: message.id,
     to: PHONE,
@@ -112,14 +120,14 @@ test("без токена отправка честно падает и прич
 
   assert.equal(outcome.status, "failed");
   assert.match(outcome.error ?? "", /WHATSAPP_ACCESS_TOKEN/);
-  const stored = dentalRepository.getMessage(DEMO_CLINIC_ID, CONVERSATION_ID, message.id);
+  const stored = await dentalRepository.getMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, message.id);
   assert.equal(stored?.deliveryStatus, "failed");
   assert.equal(stored?.deliveryError, outcome.error);
 });
 
 test("замаскированный демо-номер не уходит в Meta", async () => {
-  dentalRepository.ensureConversation(DEMO_CLINIC_ID, "demo", "Демо", "+7 7** *** 12 48");
-  const message = dentalRepository.addMessage(DEMO_CLINIC_ID, "demo", {
+  await dentalRepository.ensureConversation(PRIMARY_CLINIC_ID, "demo", "Демо", "+7 7** *** 12 48");
+  const message = await dentalRepository.addMessage(PRIMARY_CLINIC_ID, "demo", {
     role: "agent",
     body: "Ответ",
   });
@@ -127,7 +135,7 @@ test("замаскированный демо-номер не уходит в Me
   process.env.WHATSAPP_PHONE_NUMBER_ID = "123";
 
   const outcome = await deliverMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: "demo",
     messageId: message.id,
     to: "+7 7** *** 12 48",
@@ -139,8 +147,8 @@ test("замаскированный демо-номер не уходит в Me
 });
 
 test("повтор webhook не отправляет пациенту то же сообщение дважды", async () => {
-  const message = addAgentMessage();
-  dentalRepository.setMessageDelivery(DEMO_CLINIC_ID, CONVERSATION_ID, message.id, {
+  const message = await addAgentMessage();
+  await dentalRepository.setMessageDelivery(PRIMARY_CLINIC_ID, CONVERSATION_ID, message.id, {
     status: "sent",
   });
   process.env.WHATSAPP_ACCESS_TOKEN = "EAAtest";
@@ -148,7 +156,7 @@ test("повтор webhook не отправляет пациенту то же 
 
   // Токен заведомо нерабочий: если бы вызов дошёл до Meta, получили бы failed.
   const outcome = await deliverMessage({
-    clinicId: DEMO_CLINIC_ID,
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: CONVERSATION_ID,
     messageId: message.id,
     to: PHONE,
@@ -158,44 +166,44 @@ test("повтор webhook не отправляет пациенту то же 
   assert.equal(outcome.status, "sent");
 });
 
-test("ответ агента на конкретное сообщение Meta находится по externalId", () => {
-  dentalRepository.addMessage(DEMO_CLINIC_ID, CONVERSATION_ID, {
+test("ответ агента на конкретное сообщение Meta находится по externalId", async () => {
+  await dentalRepository.addMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, {
     role: "patient",
     body: "Здравствуйте",
     externalId: "wamid.1",
   });
-  const reply = dentalRepository.addMessage(DEMO_CLINIC_ID, CONVERSATION_ID, {
+  const reply = await dentalRepository.addMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, {
     role: "agent",
     body: "Здравствуйте! Чем помочь?",
     replyToExternalId: "wamid.1",
   });
 
   assert.equal(
-    dentalRepository.findReplyMessage(DEMO_CLINIC_ID, "wamid.1")?.id,
+    (await dentalRepository.findReplyMessage(PRIMARY_CLINIC_ID, "wamid.1"))?.id,
     reply.id,
   );
-  assert.equal(dentalRepository.findReplyMessage(DEMO_CLINIC_ID, "wamid.404"), null);
+  assert.equal(await dentalRepository.findReplyMessage(PRIMARY_CLINIC_ID, "wamid.404"), null);
 });
 
-test("статус доставки доезжает до админки", () => {
-  const message = addAgentMessage();
-  recordDraft({
-    clinicId: DEMO_CLINIC_ID,
+test("статус доставки доезжает до админки", async () => {
+  const message = await addAgentMessage();
+  await recordDraft({
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: CONVERSATION_ID,
     messageId: message.id,
     mode: "draft",
   });
 
-  const conversation = getDashboardConversation(CONVERSATION_ID);
+  const conversation = await getDashboardConversation(CONVERSATION_ID);
   const mapped = conversation?.messages.find((item) => item.id === message.id);
   assert.equal(mapped?.delivery?.status, "draft");
   assert.match(mapped?.delivery?.error ?? "", /Черновики/);
 
-  const patient = dentalRepository.addMessage(DEMO_CLINIC_ID, CONVERSATION_ID, {
+  const patient = await dentalRepository.addMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, {
     role: "patient",
     body: "Здравствуйте",
   });
-  const after = getDashboardConversation(CONVERSATION_ID);
+  const after = await getDashboardConversation(CONVERSATION_ID);
   // У входящих доставки нет — админка не должна показывать им статус.
   assert.equal(after?.messages.find((item) => item.id === patient.id)?.delivery, null);
 });
@@ -219,9 +227,9 @@ test("ответ администратора сохраняется, берёт
 });
 
 test("черновик агента отправляется по кнопке и не отправляется дважды", async () => {
-  const message = addAgentMessage("Свободно завтра в 10:00");
-  recordDraft({
-    clinicId: DEMO_CLINIC_ID,
+  const message = await addAgentMessage("Свободно завтра в 10:00");
+  await recordDraft({
+    clinicId: PRIMARY_CLINIC_ID,
     conversationId: CONVERSATION_ID,
     messageId: message.id,
     mode: "draft",
@@ -232,7 +240,7 @@ test("черновик агента отправляется по кнопке �
   const result = (await first.json()) as { delivery: { status: string } };
   assert.equal(result.delivery.status, "failed");
 
-  dentalRepository.setMessageDelivery(DEMO_CLINIC_ID, CONVERSATION_ID, message.id, {
+  await dentalRepository.setMessageDelivery(PRIMARY_CLINIC_ID, CONVERSATION_ID, message.id, {
     status: "sent",
   });
   const second = await replyRequest({ messageId: message.id });
@@ -243,7 +251,7 @@ test("пустой ответ и сообщение пациента отпра�
   assert.equal((await replyRequest({ text: "   " })).status, 400);
   assert.equal((await replyRequest({})).status, 400);
 
-  const patient = dentalRepository.addMessage(DEMO_CLINIC_ID, CONVERSATION_ID, {
+  const patient = await dentalRepository.addMessage(PRIMARY_CLINIC_ID, CONVERSATION_ID, {
     role: "patient",
     body: "Здравствуйте",
   });
@@ -251,16 +259,25 @@ test("пустой ответ и сообщение пациента отпра�
   assert.equal((await replyRequest({ messageId: "нет-такого" })).status, 404);
 });
 
-test("production endpoint ручной отправки закрыт до авторизации", async () => {
-  mutableEnv.NODE_ENV = "production";
-  const before = dentalRepository
-    .getConversation(DEMO_CLINIC_ID, CONVERSATION_ID)?.messages.length;
+test("без входа ответ пациенту отправить нельзя", async () => {
+  // Раньше маршрут был закрыт в production целиком, потому что авторизации не
+  // было вовсе. Теперь его закрывает сессия — и без неё в диалог не должно
+  // попасть ни одного сообщения.
+  const before = (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, CONVERSATION_ID))?.messages.length;
 
-  const response = await replyRequest({ text: "Этот ответ не должен сохраниться" });
+  const response = await replyRequest({ text: "Этот ответ не должен сохраниться" }, "");
 
-  assert.equal(response.status, 503);
+  assert.equal(response.status, 401);
   assert.equal(
-    dentalRepository.getConversation(DEMO_CLINIC_ID, CONVERSATION_ID)?.messages.length,
+    (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, CONVERSATION_ID))?.messages.length,
     before,
   );
+});
+
+test("чужая или испорченная кука не считается входом", async () => {
+  const response = await replyRequest(
+    { text: "Ответ по подделанной сессии" },
+    "dentalflow_session=forged-token-value",
+  );
+  assert.equal(response.status, 401);
 });

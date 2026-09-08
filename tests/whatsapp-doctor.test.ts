@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { dentalRepository } from "@/lib/data/repository";
-import { DEMO_CLINIC_ID } from "@/lib/data/seed";
+import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { describeMetaError } from "@/lib/whatsapp/meta";
 import { GET as healthRoute } from "@/app/api/whatsapp/health/route";
+import { installDemoClinic } from "./fixtures";
 import {
   resolveWebhookUrl,
   runWhatsAppDiagnostics,
@@ -30,7 +31,7 @@ const MANAGED_ENV = [
 const ORIGINAL = new Map(MANAGED_ENV.map((name) => [name, process.env[name]]));
 
 beforeEach(() => {
-  globalThis.dentalFlowStore = undefined;
+  installDemoClinic();
   for (const name of MANAGED_ENV) delete process.env[name];
 });
 
@@ -67,7 +68,7 @@ test("режим черновиков — блокирующая проблем�
 });
 
 test("в режиме автоответов агент перестаёт быть причиной молчания", async () => {
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "automatic" });
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, { mode: "automatic" });
   const report = await runWhatsAppDiagnostics({ skipNetwork: true });
 
   assert.equal(check(report, "agent.mode").status, "ok");
@@ -76,7 +77,7 @@ test("в режиме автоответов агент перестаёт бы�
 
 test("AGENT_DEFAULT_MODE=draft виден как глобальный ограничитель", async () => {
   process.env.AGENT_DEFAULT_MODE = "draft";
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "automatic" });
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, { mode: "automatic" });
 
   const report = await runWhatsAppDiagnostics({ skipNetwork: true });
   const configured = check(report, "agent.configured_mode");
@@ -99,7 +100,7 @@ test("нераспознанное значение AGENT_DEFAULT_MODE не вы
 });
 
 test("пауза агента тоже блокирует отправку", async () => {
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "paused" });
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, { mode: "paused" });
   const report = await runWhatsAppDiagnostics({ skipNetwork: true });
 
   assert.equal(check(report, "agent.mode").status, "fail");
@@ -114,14 +115,16 @@ test("заполненное окружение снимает предупре�
   process.env.WHATSAPP_BUSINESS_ACCOUNT_ID = "987654321098765";
   process.env.WHATSAPP_APP_ID = "112233445566778";
   process.env.WHATSAPP_REMINDER_TEMPLATE_NAME = "appointment_reminder_ru";
-  dentalRepository.updateAgentSettings(DEMO_CLINIC_ID, { mode: "automatic" });
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, { mode: "automatic" });
 
   const report = await runWhatsAppDiagnostics({ skipNetwork: true });
 
   assert.equal(report.ok, true);
+  // Тесты идут без DATABASE_URL, поэтому хранилище в памяти — и доктор обязан
+  // об этом сказать. Остальных предупреждений быть не должно.
   assert.deepEqual(
     report.checks.filter((item) => item.status === "warn").map((item) => item.id),
-    [],
+    ["storage.mode"],
   );
   const token = check(report, "env.token").detail;
   assert.ok(!token.includes("x".repeat(180)));

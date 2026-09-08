@@ -102,7 +102,7 @@ export default function PrivacyPage() {
         <footer className={styles.footer}>
           <Link href="/data-deletion">Удаление данных</Link>
           <Link href="/terms">Условия использования</Link>
-          <Link href="/pilot">Открыть DentalFlow</Link>
+          <Link href="/dashboard">Открыть DentalFlow</Link>
         </footer>
       </article>
     </main>
