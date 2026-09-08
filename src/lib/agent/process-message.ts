@@ -518,7 +518,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     };
   }
 
-  const conversation = await dentalRepository.ensureConversation(
+  await dentalRepository.ensureConversation(
     input.clinicId,
     input.conversationId,
     input.patientName,
@@ -529,6 +529,19 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     body: input.message,
     externalId: input.externalId,
   });
+
+  // Диалог читается ПОСЛЕ записи сообщения, а не до неё.
+  //
+  // Ниже по коду снимок используется как история для модели и для определения
+  // языка, причём `resolveReplyLanguage` отбрасывает последний элемент — то есть
+  // рассчитывает, что текущее сообщение в списке уже есть. Снимок, взятый до
+  // записи, его не содержит: модель получала историю на одну реплику назад и
+  // отвечала на предыдущий вопрос пациента.
+  const conversation = await dentalRepository.getConversation(
+    input.clinicId,
+    input.conversationId,
+  );
+  if (!conversation) throw new Error("Диалог не найден");
 
   const settings = await dentalRepository.getAgentSettings(input.clinicId);
   const effectiveMode = input.runtimeMode ?? settings.mode;

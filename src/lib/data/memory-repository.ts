@@ -31,6 +31,31 @@ function state(): ClinicData {
 }
 
 /**
+ * Копия диалога вместе с сообщениями и черновиком брони.
+ *
+ * Наружу отдаются именно копии, а не внутренние объекты. Postgres иначе не может
+ * — там каждое чтение и так создаёт новые объекты, — и хранилище в памяти обязано
+ * вести себя так же. Пока оно отдавало живые ссылки, вызывающий код мог случайно
+ * полагаться на то, что взятый ранее снимок сам обновляется после записи. На
+ * памяти это работало, на Postgres — нет, и агент отвечал на предыдущую реплику
+ * пациента вместо текущей.
+ */
+function cloneConversation(conversation: Conversation): Conversation {
+  return {
+    ...conversation,
+    messages: conversation.messages.map((message) => ({ ...message })),
+    bookingDraft: conversation.bookingDraft
+      ? {
+          ...conversation.bookingDraft,
+          offeredSlots: conversation.bookingDraft.offeredSlots.map((slot) => ({
+            ...slot,
+          })),
+        }
+      : conversation.bookingDraft,
+  };
+}
+
+/**
  * Стирание данных допустимо только для песочницы.
  *
  * Проверка стоит в обеих реализациях, а не в вызывающем коде: сюда приходит
@@ -224,19 +249,31 @@ export class MemoryDentalRepository implements DentalRepository {
     return appointment;
   }
 
+  /**
+   * Живой объект диалога — только для методов, которые его меняют.
+   *
+   * Наружу диалоги отдаются копиями (см. `getConversation`), поэтому изменять
+   * их можно исключительно через эту точку.
+   */
+  private live(clinicId: string, conversationId: string): Conversation | undefined {
+    return state().conversations.find(
+      (item) => item.id === conversationId && item.clinicId === clinicId,
+    );
+  }
+
   async listConversations(clinicId: string): Promise<Conversation[]> {
     return state()
       .conversations.filter((item) => item.clinicId === clinicId)
-      .toSorted((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+      .toSorted((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+      .map(cloneConversation);
   }
 
   async getConversation(
     clinicId: string,
     conversationId: string,
   ): Promise<Conversation | undefined> {
-    return state().conversations.find(
-      (item) => item.id === conversationId && item.clinicId === clinicId,
-    );
+    const conversation = this.live(clinicId, conversationId);
+    return conversation ? cloneConversation(conversation) : undefined;
   }
 
   async ensureConversation(
@@ -261,7 +298,7 @@ export class MemoryDentalRepository implements DentalRepository {
       bookingDraft: null,
     };
     state().conversations.push(conversation);
-    return conversation;
+    return cloneConversation(conversation);
   }
 
   async addMessage(
@@ -269,7 +306,7 @@ export class MemoryDentalRepository implements DentalRepository {
     conversationId: string,
     message: NewMessage,
   ): Promise<Message> {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");
     const created: Message = {
       ...message,
@@ -281,7 +318,7 @@ export class MemoryDentalRepository implements DentalRepository {
     conversation.messages.push(created);
     conversation.lastMessageAt = created.createdAt;
     if (message.role === "patient") conversation.unreadCount += 1;
-    return created;
+    return { ...created };
   }
 
   async getMessage(
@@ -289,8 +326,10 @@ export class MemoryDentalRepository implements DentalRepository {
     conversationId: string,
     messageId: string,
   ): Promise<Message | null> {
-    const conversation = await this.getConversation(clinicId, conversationId);
-    return conversation?.messages.find((item) => item.id === messageId) ?? null;
+    const message = this.live(clinicId, conversationId)?.messages.find(
+      (item) => item.id === messageId,
+    );
+    return message ? { ...message } : null;
   }
 
   /** Ответ агента на конкретное входящее сообщение Meta. */
@@ -303,7 +342,7 @@ export class MemoryDentalRepository implements DentalRepository {
       const message = conversation.messages.findLast(
         (item) => item.role === "agent" && item.replyToExternalId === externalId,
       );
-      if (message) return message;
+      if (message) return { ...message };
     }
     return null;
   }
@@ -318,11 +357,13 @@ export class MemoryDentalRepository implements DentalRepository {
     messageId: string,
     delivery: MessageDeliveryPatch,
   ): Promise<Message | null> {
-    const message = await this.getMessage(clinicId, conversationId, messageId);
+    const message = this.live(clinicId, conversationId)?.messages.find(
+      (item) => item.id === messageId,
+    );
     if (!message) return null;
     message.deliveryStatus = delivery.status;
     message.deliveryError = delivery.error ?? null;
-    return message;
+    return { ...message };
   }
 
   async hasExternalMessage(clinicId: string, externalId: string): Promise<boolean> {
@@ -365,26 +406,26 @@ export class MemoryDentalRepository implements DentalRepository {
   }
 
   async markHandoff(clinicId: string, conversationId: string, reason: string) {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");
     conversation.status = "waiting_human";
     conversation.handoffReason = reason;
   }
 
   async takeConversation(clinicId: string, conversationId: string) {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");
     conversation.status = "human_active";
     conversation.unreadCount = 0;
-    return conversation;
+    return cloneConversation(conversation);
   }
 
   async releaseConversation(clinicId: string, conversationId: string) {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");
     conversation.status = "agent_active";
     conversation.handoffReason = null;
-    return conversation;
+    return cloneConversation(conversation);
   }
 
   async updateConversationIntent(
@@ -392,7 +433,7 @@ export class MemoryDentalRepository implements DentalRepository {
     conversationId: string,
     intent: string,
   ) {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (conversation) conversation.intent = intent;
   }
 
@@ -401,7 +442,7 @@ export class MemoryDentalRepository implements DentalRepository {
     conversationId: string,
     draft: Omit<BookingDraft, "updatedAt">,
   ): Promise<BookingDraft> {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");
     const created: BookingDraft = {
       ...draft,
@@ -413,7 +454,7 @@ export class MemoryDentalRepository implements DentalRepository {
   }
 
   async clearBookingDraft(clinicId: string, conversationId: string): Promise<void> {
-    const conversation = await this.getConversation(clinicId, conversationId);
+    const conversation = this.live(clinicId, conversationId);
     if (conversation) conversation.bookingDraft = null;
   }
 

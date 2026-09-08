@@ -11,14 +11,27 @@ beforeEach(() => {
 
 const THREE_DAYS_AGO = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString();
 
+/**
+ * Сдвигает время последнего сообщения в прошлое.
+ *
+ * Через хранилище напрямую, а не через объект из `getConversation`: репозиторий
+ * отдаёт копии, и правка копии в базу не попадёт. Метода «состарить диалог» в
+ * контракте нет и быть не должно — это нужно только тесту.
+ */
+function backdate(id: string, lastMessageAt: string) {
+  const conversation = globalThis.dentalFlowStore?.conversations.find(
+    (item) => item.id === id && item.clinicId === PRIMARY_CLINIC_ID,
+  );
+  if (conversation) conversation.lastMessageAt = lastMessageAt;
+}
+
 async function conversationWaitingSince(id: string, lastMessageAt: string) {
   await dentalRepository.ensureConversation(PRIMARY_CLINIC_ID, id, "Пациент", "+7 700 000 00 00");
   await dentalRepository.addMessage(PRIMARY_CLINIC_ID, id, {
     role: "patient",
     body: "А сколько будет стоить коронка?",
   });
-  const conversation = await dentalRepository.getConversation(PRIMARY_CLINIC_ID, id);
-  if (conversation) conversation.lastMessageAt = lastMessageAt;
+  backdate(id, lastMessageAt);
 }
 
 test("обращение без ответа двое суток считается потерянным", async () => {
@@ -44,8 +57,7 @@ test("диалог, где последним ответила клиника, �
     role: "agent",
     body: "Коронка стоит от 60 000 ₸.",
   });
-  const conversation = await dentalRepository.getConversation(PRIMARY_CLINIC_ID, "wa_answered");
-  if (conversation) conversation.lastMessageAt = THREE_DAYS_AGO;
+  backdate("wa_answered", THREE_DAYS_AGO);
 
   const overview = await getDashboardOverview();
   assert.equal(overview.lostConversationsCount, 0);
