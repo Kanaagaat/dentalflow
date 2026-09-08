@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import type {
   AgentSettings as DashboardAgentSettings,
   AgentSettingsInput,
@@ -117,16 +116,19 @@ export function toDashboardService(service: DentalService): DashboardService {
   };
 }
 
-export async function listDashboardServices(): Promise<DashboardService[]> {
-  const services = await dentalRepository.listServices(PRIMARY_CLINIC_ID);
+export async function listDashboardServices(
+  clinicId: string,
+): Promise<DashboardService[]> {
+  const services = await dentalRepository.listServices(clinicId);
   return services.map(toDashboardService);
 }
 
 export async function saveDashboardService(
+  clinicId: string,
   input: ServiceInput,
   id = `service_${randomUUID()}`,
 ): Promise<DashboardService> {
-  const existing = (await dentalRepository.listServices(PRIMARY_CLINIC_ID)).find(
+  const existing = (await dentalRepository.listServices(clinicId)).find(
     (item) => item.id === id,
   );
 
@@ -135,9 +137,9 @@ export async function saveDashboardService(
       ? "after_exam"
       : input.price.type;
 
-  const saved = await dentalRepository.upsertService(PRIMARY_CLINIC_ID, {
+  const saved = await dentalRepository.upsertService(clinicId, {
     id,
-    clinicId: PRIMARY_CLINIC_ID,
+    clinicId,
     name: input.name,
     // Синонимы — материал распознавания речи пациента, а не поле формы.
     // Их нет в модели админки, поэтому при правке услуги их нельзя потерять.
@@ -180,10 +182,10 @@ function toDashboardException(exception: AvailabilityException): DashboardExcept
   };
 }
 
-export async function getDashboardSchedule(): Promise<Schedule> {
+export async function getDashboardSchedule(clinicId: string): Promise<Schedule> {
   const [rules, exceptions] = await Promise.all([
-    dentalRepository.listAvailability(PRIMARY_CLINIC_ID),
-    dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID),
+    dentalRepository.listAvailability(clinicId),
+    dentalRepository.listAvailabilityExceptions(clinicId),
   ]);
 
   return {
@@ -198,18 +200,21 @@ export async function getDashboardSchedule(): Promise<Schedule> {
   };
 }
 
-export async function saveDashboardSchedule(rules: DashboardRule[]): Promise<Schedule> {
+export async function saveDashboardSchedule(
+  clinicId: string,
+  rules: DashboardRule[],
+): Promise<Schedule> {
   for (const rule of rules) {
     const interval = rule.intervals[0] ?? { start: "09:00", end: "18:00" };
     const pause = rule.breaks[0] ?? null;
     const dayOfWeek = toDomainDay(rule.weekday);
-    const existing = (await dentalRepository.listAvailability(PRIMARY_CLINIC_ID)).find(
+    const existing = (await dentalRepository.listAvailability(clinicId)).find(
       (item) => item.dayOfWeek === dayOfWeek,
     );
 
-    await dentalRepository.upsertAvailabilityByDay(PRIMARY_CLINIC_ID, {
+    await dentalRepository.upsertAvailabilityByDay(clinicId, {
       id: existing?.id ?? `availability_${dayOfWeek}`,
-      clinicId: PRIMARY_CLINIC_ID,
+      clinicId,
       dayOfWeek,
       enabled: rule.isWorkingDay,
       startTime: interval.start,
@@ -219,13 +224,14 @@ export async function saveDashboardSchedule(rules: DashboardRule[]): Promise<Sch
       slotMinutes: existing?.slotMinutes ?? 30,
     });
   }
-  return getDashboardSchedule();
+  return getDashboardSchedule(clinicId);
 }
 
 export async function saveDashboardException(
+  clinicId: string,
   input: AvailabilityExceptionInput,
 ): Promise<DashboardException> {
-  const created = await dentalRepository.addAvailabilityException(PRIMARY_CLINIC_ID, {
+  const created = await dentalRepository.addAvailabilityException(clinicId, {
     type: input.type,
     startDate: input.date,
     endDate: input.date,
@@ -236,8 +242,11 @@ export async function saveDashboardException(
   return toDashboardException(created);
 }
 
-export async function deleteDashboardException(id: string): Promise<boolean> {
-  return dentalRepository.deleteAvailabilityException(PRIMARY_CLINIC_ID, id);
+export async function deleteDashboardException(
+  clinicId: string,
+  id: string,
+): Promise<boolean> {
+  return dentalRepository.deleteAvailabilityException(clinicId, id);
 }
 
 // ─── Настройки агента ──────────────────────────────────────────────────────
@@ -253,14 +262,17 @@ export function toDashboardSettings(settings: AgentSettings): DashboardAgentSett
   };
 }
 
-export async function getDashboardSettings(): Promise<DashboardAgentSettings> {
-  return toDashboardSettings(await dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID));
+export async function getDashboardSettings(
+  clinicId: string,
+): Promise<DashboardAgentSettings> {
+  return toDashboardSettings(await dentalRepository.getAgentSettings(clinicId));
 }
 
 export async function saveDashboardSettings(
+  clinicId: string,
   input: AgentSettingsInput,
 ): Promise<DashboardAgentSettings> {
-  const saved = await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, {
+  const saved = await dentalRepository.updateAgentSettings(clinicId, {
     mode: input.mode === "auto" ? "automatic" : input.mode,
     language: input.language,
     tone: input.tone === "friendly" ? "warm" : input.tone,

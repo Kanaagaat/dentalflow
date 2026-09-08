@@ -265,8 +265,114 @@ create table if not exists audit_events (
 );
 create index if not exists audit_events_clinic_idx on audit_events (clinic_id, created_at desc);
 
--- Мультиарендность здесь обеспечивается приложением: каждый запрос репозитория
--- фильтруется по clinic_id, а сессия жёстко привязана к одной клинике.
--- RLS-политик нет намеренно — они требуют доверенного источника JWT (Supabase auth
--- или собственный GUC), которого в этой сборке нет; неработающая политика в файле
--- опаснее её отсутствия, потому что создаёт ложное чувство защиты.
+-- Реестр номеров WhatsApp. Одна строка — один номер Meta, и она отвечает на
+-- единственный вопрос вебхука: чьё это сообщение. Meta присылает
+-- `phone_number_id` в каждом событии, поэтому он и первичный ключ — искать
+-- клинику по нему можно одним запросом без разбора остального payload.
+--
+-- Токен лежит здесь, а не в окружении, потому что окружение одно на весь
+-- деплой: с общим WHATSAPP_ACCESS_TOKEN ответ второй клинике ушёл бы под
+-- доступами первой. Колонка хранит шифротекст AES-256-GCM (см.
+-- src/lib/whatsapp/token-crypto.ts); ключ живёт только в WHATSAPP_TOKEN_KEY,
+-- поэтому дамп базы сам по себе доступа к перепискам не даёт.
+--
+-- Пустая колонка токена — рабочее состояние, а не ошибка: канал тогда ходит
+-- под общим WHATSAPP_ACCESS_TOKEN, как было до появления этой таблицы.
+create table if not exists whatsapp_channels (
+  phone_number_id        text primary key,
+  clinic_id              text not null references clinics(id) on delete cascade,
+  waba_id                text not null default '',
+  display_phone          text not null default '',
+  access_token_encrypted text not null default '',
+  reminder_template      text not null default 'appointment_reminder_ru',
+  reminder_language      text not null default 'ru',
+  status                 text not null default 'active' check (status in ('active', 'paused')),
+  created_at             timestamptz not null default now(),
+  updated_at             timestamptz not null default now()
+);
+create index if not exists whatsapp_channels_clinic_idx
+  on whatsapp_channels (clinic_id, created_at);
+
+-- Составные внешние ключи: без них база разрешает связать врача одной клиники
+-- с услугой другой. Одиночный FK на services(id) проверяет только существование
+-- строки и ничего не знает о том, чья она, — а промах в clinic_id где-нибудь в
+-- коде тогда молча создаёт запись на приём через границу арендатора.
+--
+-- Ссылаться на пару можно только при уникальности пары в родителе.
+create unique index if not exists services_clinic_id_key on services (clinic_id, id);
+create unique index if not exists staff_clinic_id_key on staff (clinic_id, id);
+
+-- staff_services связывает две таблицы, у каждой своя клиника, а своей у связки
+-- не было — сравнивать было не с чем. Колонка заполняется из сотрудника:
+-- строка «сотрудник оказывает услугу» по определению принадлежит его клинике.
+alter table staff_services add column if not exists clinic_id text;
+update staff_services ss
+   set clinic_id = s.clinic_id
+  from staff s
+ where s.id = ss.staff_id and ss.clinic_id is null;
+alter table staff_services alter column clinic_id set not null;
+
+do $$
+begin
+  alter table staff_services drop constraint if exists staff_services_staff_id_fkey;
+  alter table staff_services add constraint staff_services_staff_fk
+    foreign key (clinic_id, staff_id) references staff (clinic_id, id) on delete cascade;
+exception
+  when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter table staff_services drop constraint if exists staff_services_service_id_fkey;
+  alter table staff_services add constraint staff_services_service_fk
+    foreign key (clinic_id, service_id) references services (clinic_id, id) on delete cascade;
+exception
+  when duplicate_object then null;
+end $$;
+
+-- appointments.service_id не имел внешнего ключа вообще. Ключ добавляется как
+-- `not valid`: он действует для всех новых и изменяемых строк, но не заставляет
+-- миграцию падать на исторических записях, чья услуга давно удалена.
+do $$
+begin
+  alter table appointments add constraint appointments_service_fk
+    foreign key (clinic_id, service_id) references services (clinic_id, id) not valid;
+exception
+  when duplicate_object then null;
+end $$;
+
+-- staff_id пустой у записей, созданных до появления сотрудников. Составной ключ
+-- по умолчанию (match simple) такие строки не проверяет, поэтому они переживают
+-- миграцию, а новые записи уже обязаны указывать врача своей клиники.
+--
+-- `set null (staff_id)` перечисляет колонку явно: обнулять всю пару нельзя,
+-- clinic_id объявлен not null, и удаление сотрудника падало бы на нём вместо
+-- того, чтобы оставить запись в календаре без врача.
+do $$
+begin
+  alter table appointments drop constraint if exists appointments_staff_fk;
+  alter table appointments add constraint appointments_staff_clinic_fk
+    foreign key (clinic_id, staff_id) references staff (clinic_id, id)
+    on delete set null (staff_id) not valid;
+exception
+  when duplicate_object then null;
+end $$;
+
+-- Мультиарендность держится на трёх опорах.
+--
+-- Первая — приложение: каждый запрос репозитория фильтруется по clinic_id, а
+-- сессия жёстко привязана к одной клинике. Вторая — маршрутизация: входящее
+-- сообщение получает клинику из whatsapp_channels по phone_number_id, а не из
+-- константы. Третья — составные внешние ключи выше: даже промах в коде не даст
+-- связать сущности разных клиник, потому что база откажет.
+--
+-- Логин остаётся уникальным глобально (admin_users_email_key), а не в пределах
+-- клиники: форма входа спрашивает только почту и пароль, и при уникальности по
+-- паре найти пользователя по одной почте было бы нечем. Владелец каждой клиники
+-- входит под своим адресом; общие логины вроде `admin` при заведении второй
+-- клиники просто недопустимы.
+--
+-- RLS-политик нет намеренно — они требуют доверенного источника clinic_id внутри
+-- сессии базы (JWT Supabase или собственный GUC через set local), которого в этой
+-- сборке нет; неработающая политика в файле опаснее её отсутствия, потому что
+-- создаёт ложное чувство защиты.

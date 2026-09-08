@@ -6,11 +6,11 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params
-  const conversation = await getDashboardConversation(id)
+  const conversation = await getDashboardConversation(user.clinicId, id)
   if (!conversation) {
     return NextResponse.json({ error: "Диалог не найден." }, { status: 404 })
   }

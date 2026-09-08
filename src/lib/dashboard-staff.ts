@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { toDashboardWeek, toDomainWeek } from "@/lib/dashboard-catalog";
 import type {
   ClinicProfile,
@@ -22,12 +21,16 @@ import type {
  * Тот же принцип, что и в `dashboard-catalog`: хранилище одно, а этот модуль —
  * только перевод форматов. Экран настроек не должен знать ни про нумерацию дней
  * в ядре, ни про то, что цена хранится парой «от/до».
+ *
+ * `clinicId` первым параметром — клиника приходит из сессии администратора.
+ * Раньше здесь стояла константа, и с двумя клиниками она означала бы, что
+ * администратор второй правит сотрудников первой.
  */
 
 // ─── Профиль клиники ───────────────────────────────────────────────────────
 
-export async function getClinicProfile(): Promise<ClinicProfile> {
-  const clinic = await dentalRepository.getClinic(PRIMARY_CLINIC_ID);
+export async function getClinicProfile(clinicId: string): Promise<ClinicProfile> {
+  const clinic = await dentalRepository.getClinic(clinicId);
   return {
     name: clinic.name,
     phone: clinic.phone,
@@ -38,16 +41,17 @@ export async function getClinicProfile(): Promise<ClinicProfile> {
 }
 
 export async function saveClinicProfile(
+  clinicId: string,
   input: Partial<ClinicProfileInput>,
 ): Promise<ClinicProfile> {
-  await dentalRepository.updateClinic(PRIMARY_CLINIC_ID, {
+  await dentalRepository.updateClinic(clinicId, {
     ...(input.name === undefined ? {} : { name: input.name.trim() }),
     ...(input.phone === undefined ? {} : { phone: input.phone.trim() }),
     ...(input.address === undefined ? {} : { address: input.address.trim() }),
     ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
     ...(input.pricingMode === undefined ? {} : { pricingMode: input.pricingMode }),
   });
-  return getClinicProfile();
+  return getClinicProfile(clinicId);
 }
 
 // ─── Сотрудники ────────────────────────────────────────────────────────────
@@ -109,17 +113,18 @@ export function toDashboardStaff(staff: StaffMember): DashboardStaff {
   };
 }
 
-export async function listDashboardStaff(): Promise<DashboardStaff[]> {
-  const staff = await dentalRepository.listStaff(PRIMARY_CLINIC_ID);
+export async function listDashboardStaff(clinicId: string): Promise<DashboardStaff[]> {
+  const staff = await dentalRepository.listStaff(clinicId);
   return staff.map(toDashboardStaff);
 }
 
 export async function saveDashboardStaff(
+  clinicId: string,
   input: StaffInput,
   id = `staff_${randomUUID()}`,
 ): Promise<DashboardStaff> {
-  const existing = await dentalRepository.getStaff(PRIMARY_CLINIC_ID, id);
-  const services = await dentalRepository.listServices(PRIMARY_CLINIC_ID);
+  const existing = await dentalRepository.getStaff(clinicId, id);
+  const services = await dentalRepository.listServices(clinicId);
   const known = new Set(services.map((item) => item.id));
 
   // Расписание сохраняется всегда, даже когда сотрудник работает по часам
@@ -132,9 +137,9 @@ export async function saveDashboardStaff(
       30,
   }));
 
-  const saved = await dentalRepository.upsertStaff(PRIMARY_CLINIC_ID, {
+  const saved = await dentalRepository.upsertStaff(clinicId, {
     id,
-    clinicId: PRIMARY_CLINIC_ID,
+    clinicId,
     firstName: input.firstName.trim(),
     lastName: input.lastName.trim(),
     specialty: input.specialty.trim(),
@@ -150,6 +155,9 @@ export async function saveDashboardStaff(
   return toDashboardStaff(saved);
 }
 
-export async function deleteDashboardStaff(id: string): Promise<boolean> {
-  return dentalRepository.deleteStaff(PRIMARY_CLINIC_ID, id);
+export async function deleteDashboardStaff(
+  clinicId: string,
+  id: string,
+): Promise<boolean> {
+  return dentalRepository.deleteStaff(clinicId, id);
 }

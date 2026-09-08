@@ -109,6 +109,8 @@ test("глобальная пауза блокирует ручную исход
 });
 
 test("без токена отправка честно падает и причина сохраняется в диалоге", async () => {
+  // Номер клиники задан, не задан только токен: проверяется отказ Meta.
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "test-phone-number-id";
   const message = await addAgentMessage();
   const outcome = await deliverMessage({
     clinicId: PRIMARY_CLINIC_ID,
@@ -194,7 +196,7 @@ test("статус доставки доезжает до админки", async
     mode: "draft",
   });
 
-  const conversation = await getDashboardConversation(CONVERSATION_ID);
+  const conversation = await getDashboardConversation(PRIMARY_CLINIC_ID, CONVERSATION_ID);
   const mapped = conversation?.messages.find((item) => item.id === message.id);
   assert.equal(mapped?.delivery?.status, "draft");
   assert.match(mapped?.delivery?.error ?? "", /Черновики/);
@@ -203,12 +205,13 @@ test("статус доставки доезжает до админки", async
     role: "patient",
     body: "Здравствуйте",
   });
-  const after = await getDashboardConversation(CONVERSATION_ID);
+  const after = await getDashboardConversation(PRIMARY_CLINIC_ID, CONVERSATION_ID);
   // У входящих доставки нет — админка не должна показывать им статус.
   assert.equal(after?.messages.find((item) => item.id === patient.id)?.delivery, null);
 });
 
 test("ответ администратора сохраняется, берёт диалог и показывает причину сбоя", async () => {
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "test-phone-number-id";
   const response = await replyRequest({ text: "  Здравствуйте, записал вас  " });
   assert.equal(response.status, 200);
 
@@ -280,4 +283,27 @@ test("чужая или испорченная кука не считается 
     "dentalflow_session=forged-token-value",
   );
   assert.equal(response.status, 401);
+});
+
+test("клинике без номера отказ объясняют, а не молчат", async () => {
+  // Раньше сюда подставлялся номер из окружения, общий на весь деплой: ответ
+  // администратора второй клиники ушёл бы пациенту с номера первой.
+  delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const message = await addAgentMessage();
+  const outcome = await deliverMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId: CONVERSATION_ID,
+    messageId: message.id,
+    to: PHONE,
+    body: "Ответ агента",
+  });
+
+  assert.equal(outcome.status, "failed");
+  assert.match(outcome.error ?? "", /нет подключённого номера/);
+  const stored = await dentalRepository.getMessage(
+    PRIMARY_CLINIC_ID,
+    CONVERSATION_ID,
+    message.id,
+  );
+  assert.equal(stored?.deliveryStatus, "failed");
 });

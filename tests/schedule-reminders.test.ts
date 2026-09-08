@@ -105,6 +105,9 @@ test("выключенные напоминания не создают очер
 test("неуспешная отправка WhatsApp не помечает напоминание доставленным", async () => {
   const now = new Date("2030-06-03T08:00:00.000Z");
   delete process.env.WHATSAPP_ACCESS_TOKEN;
+  // Номер у клиники есть, токена нет: проверяем именно отказ Meta, а не отказ
+  // «слать нечем» — у него отдельный тест ниже.
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "test-phone-number-id";
   const appointment = await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
     patientName: "Тестовый пациент",
     patientPhone: "+77001234567",
@@ -121,4 +124,21 @@ test("неуспешная отправка WhatsApp не помечает на�
       ?.reminderSentAt,
     null,
   );
+});
+
+test("клиника без подключённого номера напоминаний не шлёт", async () => {
+  // Иначе рассылка второй клиники, у которой номер ещё не заведён, уходила бы с
+  // номера первой: пациент получал бы напоминание от чужой стоматологии.
+  delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const now = new Date("2030-06-03T08:00:00.000Z");
+  await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Тестовый пациент",
+    patientPhone: "+77001234567",
+    serviceId: "service_consultation",
+    startsAt: "2030-06-03T09:00:00.000Z",
+    endsAt: "2030-06-03T09:30:00.000Z",
+    source: "admin",
+  });
+
+  assert.deepEqual(await sendDueAppointmentReminders(PRIMARY_CLINIC_ID, now), []);
 });

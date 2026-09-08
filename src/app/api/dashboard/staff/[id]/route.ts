@@ -11,7 +11,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params
@@ -23,7 +23,7 @@ export async function PATCH(
     )
   }
 
-  const existing = (await listDashboardStaff()).find((item) => item.id === id)
+  const existing = (await listDashboardStaff(user.clinicId)).find((item) => item.id === id)
   if (!existing) {
     return NextResponse.json({ error: "Сотрудник не найден." }, { status: 404 })
   }
@@ -31,6 +31,7 @@ export async function PATCH(
   // Частичная правка применяется поверх текущего сотрудника: PATCH с одним
   // переключателем не должен стереть его услуги и расписание.
   const updated = await saveDashboardStaff(
+    user.clinicId,
     {
       firstName: parsed.data.firstName ?? existing.firstName,
       lastName: parsed.data.lastName ?? existing.lastName,
@@ -49,11 +50,11 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params
-  const removed = await deleteDashboardStaff(id)
+  const removed = await deleteDashboardStaff(user.clinicId, id)
   return removed
     ? new NextResponse(null, { status: 204 })
     : NextResponse.json({ error: "Сотрудник не найден." }, { status: 404 })

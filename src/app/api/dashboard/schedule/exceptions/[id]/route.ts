@@ -6,11 +6,11 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params
-  if (!(await deleteDashboardException(id))) {
+  if (!(await deleteDashboardException(user.clinicId, id))) {
     return NextResponse.json({ error: "Исключение не найдено." }, { status: 404 })
   }
 

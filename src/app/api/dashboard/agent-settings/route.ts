@@ -4,14 +4,14 @@ import { getDashboardSettings, saveDashboardSettings } from "@/lib/dashboard-cat
 import { requireSession } from "@/lib/auth/guard"
 
 export async function GET(request: Request) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  return NextResponse.json(await getDashboardSettings())
+  return NextResponse.json(await getDashboardSettings(user.clinicId))
 }
 
 export async function PUT(request: NextRequest) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const parsed = agentSettingsSchema.safeParse(await request.json())
@@ -22,5 +22,5 @@ export async function PUT(request: NextRequest) {
     )
   }
 
-  return NextResponse.json(await saveDashboardSettings(parsed.data))
+  return NextResponse.json(await saveDashboardSettings(user.clinicId, parsed.data))
 }

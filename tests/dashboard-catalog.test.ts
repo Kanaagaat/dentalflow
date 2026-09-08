@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 
 test("цена, сохранённая в админке, применяется к ответам агента", async () => {
-  const created = await saveDashboardService({
+  const created = await saveDashboardService(PRIMARY_CLINIC_ID, {
     name: "Лечение кариеса",
     description: "Утверждённое описание",
     agentNotes: "Не обещать окончательную стоимость до осмотра.",
@@ -50,13 +50,12 @@ test("правка услуги не стирает синонимы, по ко�
   );
   assert.ok(before && before.aliases.length > 1);
 
-  const dashboardService = (await listDashboardServices()).find(
+  const dashboardService = (await listDashboardServices(PRIMARY_CLINIC_ID)).find(
     (item) => item.id === "service_therapy",
   );
   assert.ok(dashboardService);
 
-  await saveDashboardService(
-    { ...dashboardService, name: "Лечение кариеса и пульпита" },
+  await saveDashboardService(PRIMARY_CLINIC_ID, { ...dashboardService, name: "Лечение кариеса и пульпита" },
     "service_therapy",
   );
 
@@ -68,7 +67,7 @@ test("правка услуги не стирает синонимы, по ко�
 });
 
 test("рабочий интервал из админки применяется к расчёту слотов", async () => {
-  await saveDashboardSchedule([
+  await saveDashboardSchedule(PRIMARY_CLINIC_ID, [
     {
       weekday: 1,
       isWorkingDay: true,
@@ -88,7 +87,7 @@ test("рабочий интервал из админки применяется
 test("воскресенье админки (7) попадает в нулевой день ядра", async () => {
   // Админка нумерует дни по ISO, ядро — как JavaScript. Ошибка в этом переводе
   // открывает клинику в неверный день недели.
-  await saveDashboardSchedule([
+  await saveDashboardSchedule(PRIMARY_CLINIC_ID, [
     {
       weekday: 7,
       isWorkingDay: true,
@@ -102,12 +101,12 @@ test("воскресенье админки (7) попадает в нулево
   );
   assert.equal(sunday?.startTime, "11:00");
 
-  const schedule = await getDashboardSchedule();
+  const schedule = await getDashboardSchedule(PRIMARY_CLINIC_ID);
   assert.equal(schedule.rules.find((rule) => rule.weekday === 7)?.isWorkingDay, true);
 });
 
 test("расписание всегда показывает семь дней", async () => {
-  const schedule = await getDashboardSchedule();
+  const schedule = await getDashboardSchedule(PRIMARY_CLINIC_ID);
   assert.deepEqual(
     schedule.rules.map((rule) => rule.weekday),
     [1, 2, 3, 4, 5, 6, 7],
@@ -115,7 +114,7 @@ test("расписание всегда показывает семь дней",
 });
 
 test("авторежим админки включает отправку WhatsApp в ядре", async () => {
-  await saveDashboardSettings({
+  await saveDashboardSettings(PRIMARY_CLINIC_ID, {
     mode: "auto",
     tone: "friendly",
     language: "ru",
@@ -132,10 +131,10 @@ test("двуязычный режим переживает открытие и �
   // Значение по умолчанию — ru_kk. Если модель админки его не представляет,
   // владелец открывает страницу настроек, нажимает «Сохранить» и молча теряет
   // казахский язык.
-  const shown = await getDashboardSettings();
+  const shown = await getDashboardSettings(PRIMARY_CLINIC_ID);
   assert.equal(shown.language, "ru_kk");
 
-  await saveDashboardSettings({
+  await saveDashboardSettings(PRIMARY_CLINIC_ID, {
     mode: shown.mode,
     tone: shown.tone,
     language: shown.language,
@@ -148,7 +147,7 @@ test("двуязычный режим переживает открытие и �
 });
 
 test("исключение из админки попадает в расписание агента", async () => {
-  const created = await saveDashboardException({
+  const created = await saveDashboardException(PRIMARY_CLINIC_ID, {
     date: "2030-07-15",
     type: "day_off",
     range: null,
@@ -172,7 +171,7 @@ test("отпуска не дублируются в расписании — у 
     reason: "Отпуск",
   });
 
-  const schedule = await getDashboardSchedule();
+  const schedule = await getDashboardSchedule(PRIMARY_CLINIC_ID);
   assert.equal(
     schedule.exceptions.some((item) => item.reason === "Отпуск"),
     false,

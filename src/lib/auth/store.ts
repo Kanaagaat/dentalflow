@@ -25,7 +25,13 @@ export interface StoredSession {
 export interface AuthStore {
   findUserByEmail(email: string): Promise<AdminUser | null>;
   findUserById(id: string): Promise<AdminUser | null>;
+  /**
+   * `clinicId` обязателен: администратор всегда принадлежит одной клинике, и
+   * подстановка клиники по умолчанию заводила бы владельца второй клиники в
+   * данные первой.
+   */
   createUser(input: {
+    clinicId: string;
     email: string;
     passwordHash: string;
     role?: AdminRole;
@@ -76,6 +82,7 @@ class PostgresAuthStore implements AuthStore {
   }
 
   async createUser(input: {
+    clinicId: string;
     email: string;
     passwordHash: string;
     role?: AdminRole;
@@ -86,7 +93,7 @@ class PostgresAuthStore implements AuthStore {
        returning id, clinic_id, email, role, password_hash`,
       [
         `user_${randomUUID()}`,
-        PRIMARY_CLINIC_ID,
+        input.clinicId,
         input.email.trim(),
         input.passwordHash,
         input.role ?? "owner",
@@ -194,6 +201,7 @@ class MemoryAuthStore implements AuthStore {
   }
 
   async createUser(input: {
+    clinicId: string;
     email: string;
     passwordHash: string;
     role?: AdminRole;
@@ -201,7 +209,7 @@ class MemoryAuthStore implements AuthStore {
     await this.seed();
     const user: AdminUser = {
       id: `user_${randomUUID()}`,
-      clinicId: PRIMARY_CLINIC_ID,
+      clinicId: input.clinicId,
       email: input.email.trim(),
       role: input.role ?? "owner",
       passwordHash: input.passwordHash,

@@ -14,12 +14,12 @@ const STATUSES: ReadonlyArray<ConversationStatus | "all"> = [
 ]
 
 export async function GET(request: NextRequest) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const statusParam = request.nextUrl.searchParams.get("status")
   const status = STATUSES.find((item) => item === statusParam) ?? "all"
   const query = request.nextUrl.searchParams.get("q") ?? ""
 
-  return NextResponse.json(await listDashboardConversations({ status, query }))
+  return NextResponse.json(await listDashboardConversations(user.clinicId, { status, query }))
 }

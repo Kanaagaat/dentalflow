@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { dentalRepository } from "@/lib/data/repository"
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic"
 import { mapCoreConversation } from "@/lib/dashboard-view"
 import { deliverMessage } from "@/lib/whatsapp/delivery"
 import { conversationReplySchema } from "../../../_schemas"
@@ -21,11 +20,11 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params
-  const conversation = await dentalRepository.getConversation(PRIMARY_CLINIC_ID, id)
+  const conversation = await dentalRepository.getConversation(user.clinicId, id)
   if (!conversation) {
     return NextResponse.json({ error: "Диалог не найден." }, { status: 404 })
   }
@@ -49,7 +48,7 @@ export async function POST(
   let text: string
 
   if (parsed.data.messageId) {
-    const draft = await dentalRepository.getMessage(PRIMARY_CLINIC_ID, id, parsed.data.messageId)
+    const draft = await dentalRepository.getMessage(user.clinicId, id, parsed.data.messageId)
     if (!draft) {
       return NextResponse.json({ error: "Черновик не найден." }, { status: 404 })
     }
@@ -72,19 +71,19 @@ export async function POST(
     if (!text) {
       return NextResponse.json({ error: "Текст ответа пустой." }, { status: 400 })
     }
-    const created = await dentalRepository.addMessage(PRIMARY_CLINIC_ID, id, {
+    const created = await dentalRepository.addMessage(user.clinicId, id, {
       role: "staff",
       body: text,
     })
     messageId = created.id
     // Владелец пишет сам — дальше отвечает он, иначе агент заговорит поверх.
     if (conversation.status !== "human_active") {
-      await dentalRepository.takeConversation(PRIMARY_CLINIC_ID, id)
+      await dentalRepository.takeConversation(user.clinicId, id)
     }
   }
 
   const delivery = await deliverMessage({
-    clinicId: PRIMARY_CLINIC_ID,
+    clinicId: user.clinicId,
     conversationId: id,
     messageId,
     to: conversation.phoneMasked,
@@ -93,7 +92,7 @@ export async function POST(
 
   const result: ConversationReplyResult = {
     conversation: mapCoreConversation(
-      (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, id)) ?? conversation
+      (await dentalRepository.getConversation(user.clinicId, id)) ?? conversation
     ),
     delivery,
   }

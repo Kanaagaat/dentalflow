@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import {
   extractTextMessages,
   getWhatsAppRuntimeStatus,
@@ -10,6 +9,7 @@ import {
   shouldDeliverWhatsAppReply,
   verifyMetaSignature,
 } from "@/lib/whatsapp/meta";
+import { resolveChannel, type WhatsAppChannel } from "@/lib/whatsapp/channels";
 import { runWhatsAppSingleFlight } from "@/lib/whatsapp/single-flight";
 import { recordDeliveryResult, recordDraft } from "@/lib/whatsapp/delivery";
 
@@ -45,16 +45,66 @@ export async function POST(request: Request) {
   }
 
   const incoming = extractTextMessages(payload);
-  const settings = await dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID);
-  const runtimeStatus = getWhatsAppRuntimeStatus(settings.mode);
+
+  // Meta шлёт номера всех клиник в один вебхук и различает их только полем
+  // `phone_number_id`. Клиника берётся из реестра каналов по нему, а не из
+  // константы: иначе сообщение пациента второй клиники попало бы в диалоги
+  // первой, а ответ ушёл бы под её именем.
+  //
+  // Канал кешируется в пределах запроса: в пакете Meta обычно несколько
+  // сообщений одного номера, и запрос к базе на каждое добавлял бы задержку
+  // ровно там, где пациент ждёт ответа.
+  const channels = new Map<string, WhatsAppChannel | null>();
+  async function channelFor(phoneNumberId: string) {
+    const cached = channels.get(phoneNumberId);
+    if (cached !== undefined) return cached;
+    const resolved = await resolveChannel(phoneNumberId);
+    channels.set(phoneNumberId, resolved);
+    return resolved;
+  }
+
+  // Режим агента у каждой клиники свой, но в пакете он нужен по разу на клинику.
+  const settingsByClinic = new Map<string, Awaited<
+    ReturnType<typeof dentalRepository.getAgentSettings>
+  >>();
+  async function settingsFor(clinicId: string) {
+    const cached = settingsByClinic.get(clinicId);
+    if (cached) return cached;
+    const settings = await dentalRepository.getAgentSettings(clinicId);
+    settingsByClinic.set(clinicId, settings);
+    return settings;
+  }
+
   let processed = 0;
+  let skipped = 0;
   let hasRetryableDeliveryFailure = false;
+  let lastMode: string | null = null;
+
   for (const message of incoming) {
+    const channel = await channelFor(message.phoneNumberId);
+    if (!channel || channel.status !== "active") {
+      // Незнакомый или приостановленный номер. Пропускаем молча: ответить
+      // «от кого-нибудь» хуже, чем не ответить вовсе, а 200 в ответ Meta не
+      // заставляет её повторять событие, которое всё равно некому обработать.
+      skipped += 1;
+      console.warn("[whatsapp-webhook] сообщение с необслуживаемого номера", {
+        phoneNumberId: message.phoneNumberId,
+        known: Boolean(channel),
+        status: channel?.status ?? null,
+      });
+      continue;
+    }
+
+    const clinicId = channel.clinicId;
+    const settings = await settingsFor(clinicId);
+    const runtimeStatus = getWhatsAppRuntimeStatus(settings.mode);
+    lastMode = runtimeStatus.mode;
+
     const flight = await runWhatsAppSingleFlight(
-      `${PRIMARY_CLINIC_ID}:${message.externalId}`,
+      `${clinicId}:${message.externalId}`,
       async () => {
         const reply = await processPatientMessage({
-          clinicId: PRIMARY_CLINIC_ID,
+          clinicId,
           conversationId: `wa_${message.from}`,
           patientName: message.patientName,
           patientPhone: message.from,
@@ -63,7 +113,7 @@ export async function POST(request: Request) {
           runtimeMode: runtimeStatus.mode,
         });
         const alreadyDelivered = await dentalRepository.hasDeliveredExternalReply(
-          PRIMARY_CLINIC_ID,
+          clinicId,
           message.externalId,
         );
         const shouldSend = shouldDeliverWhatsAppReply(
@@ -71,7 +121,12 @@ export async function POST(request: Request) {
           alreadyDelivered,
         );
         const delivery = shouldSend
-          ? await sendWhatsAppText(message.from, reply.text, message.phoneNumberId)
+          ? await sendWhatsAppText(
+              message.from,
+              reply.text,
+              channel.phoneNumberId,
+              channel.accessToken ?? undefined,
+            )
           : {
               sent: false as const,
               reason: alreadyDelivered
@@ -80,7 +135,7 @@ export async function POST(request: Request) {
             };
         if (delivery.sent) {
           await dentalRepository.markExternalReplyDelivered(
-            PRIMARY_CLINIC_ID,
+            clinicId,
             message.externalId,
           );
         }
@@ -91,13 +146,13 @@ export async function POST(request: Request) {
         // «не доставлено» и причину, а не молчащий номер.
         const conversationId = `wa_${message.from}`;
         const replyMessage = await dentalRepository.findReplyMessage(
-          PRIMARY_CLINIC_ID,
+          clinicId,
           message.externalId,
         );
         if (replyMessage) {
           if (shouldSend || alreadyDelivered) {
             const outcome = await recordDeliveryResult({
-              clinicId: PRIMARY_CLINIC_ID,
+              clinicId,
               conversationId,
               messageId: replyMessage.id,
               delivery: alreadyDelivered ? { sent: true } : delivery,
@@ -106,14 +161,14 @@ export async function POST(request: Request) {
             // человеку. Временный отказ Meta повторит сама.
             if (outcome.status === "failed" && !retryableFailure) {
               await dentalRepository.markHandoff(
-                PRIMARY_CLINIC_ID,
+                clinicId,
                 conversationId,
                 `Ответ не доставлен: ${outcome.error ?? "причина неизвестна"}`,
               );
             }
           } else {
             await recordDraft({
-              clinicId: PRIMARY_CLINIC_ID,
+              clinicId,
               conversationId,
               messageId: replyMessage.id,
               mode: runtimeStatus.mode,
@@ -123,6 +178,7 @@ export async function POST(request: Request) {
 
         if (shouldSend && !delivery.sent) {
           console.error("[whatsapp-webhook] reply was not delivered", {
+            clinicId,
             mode: runtimeStatus.mode,
             reason: delivery.reason,
             metaCode: "metaCode" in delivery ? delivery.metaCode : null,
@@ -140,15 +196,18 @@ export async function POST(request: Request) {
 
   console.info("[whatsapp-webhook] event processed", {
     incomingTextMessages: incoming.length,
-    automatic: runtimeStatus.mode === "automatic",
-    configured: runtimeStatus.configured,
+    processed,
+    skipped,
+    clinics: settingsByClinic.size,
+    mode: lastMode,
   });
 
   return NextResponse.json(
     {
       ok: !hasRetryableDeliveryFailure,
       processed,
-      mode: runtimeStatus.mode,
+      skipped,
+      mode: lastMode,
     },
     { status: hasRetryableDeliveryFailure ? 503 : 200 },
   );

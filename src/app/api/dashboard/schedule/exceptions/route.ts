@@ -4,7 +4,7 @@ import { saveDashboardException } from "@/lib/dashboard-catalog"
 import { requireSession } from "@/lib/auth/guard"
 
 export async function POST(request: NextRequest) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const parsed = exceptionInputSchema.safeParse(await request.json())
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const created = await saveDashboardException({
+  const created = await saveDashboardException(user.clinicId, {
     ...parsed.data,
     range: type === "day_off" ? null : range,
   })

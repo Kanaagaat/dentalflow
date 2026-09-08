@@ -12,6 +12,7 @@ import { isDialablePhone } from "@/lib/data/phone";
 import { dentalRepository } from "@/lib/data/repository";
 import type { AgentSettings, MessageDeliveryStatus } from "@/lib/domain-types";
 import { sendWhatsAppText, type WhatsAppDeliveryResult } from "@/lib/whatsapp/meta";
+import { primaryChannel } from "@/lib/whatsapp/channels";
 
 export interface DeliveryOutcome {
   status: MessageDeliveryStatus;
@@ -123,10 +124,32 @@ export async function deliverMessage(input: {
     return outcome;
   }
 
+  // Номер отправителя берётся из канала клиники, а не из окружения: с общим
+  // WHATSAPP_PHONE_NUMBER_ID ответ администратора второй клиники ушёл бы
+  // пациенту с номера первой.
+  const channel = input.phoneNumberId ? null : await primaryChannel(input.clinicId);
+  const phoneNumberId = input.phoneNumberId || channel?.phoneNumberId || "";
+  if (!phoneNumberId) {
+    const outcome: DeliveryOutcome = {
+      status: "failed",
+      error:
+        "У клиники нет подключённого номера WhatsApp — отправить сообщение неоткуда. " +
+        "Добавьте номер: npm run clinic:channel.",
+    };
+    await dentalRepository.setMessageDelivery(
+      input.clinicId,
+      input.conversationId,
+      input.messageId,
+      outcome,
+    );
+    return outcome;
+  }
+
   const delivery = await sendWhatsAppText(
     input.to.replace(/\D/g, ""),
     input.body,
-    input.phoneNumberId || (process.env.WHATSAPP_PHONE_NUMBER_ID ?? ""),
+    phoneNumberId,
+    channel?.accessToken ?? undefined,
   );
   return await recordDeliveryResult({ ...input, delivery });
 }

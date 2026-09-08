@@ -4,14 +4,14 @@ import { getClinicProfile, saveClinicProfile } from "@/lib/dashboard-staff"
 import { requireSession } from "@/lib/auth/guard"
 
 export async function GET(request: Request) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  return NextResponse.json(await getClinicProfile())
+  return NextResponse.json(await getClinicProfile(user.clinicId))
 }
 
 export async function PATCH(request: NextRequest) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const parsed = clinicProfileSchema.partial().safeParse(await request.json())
@@ -22,5 +22,5 @@ export async function PATCH(request: NextRequest) {
     )
   }
 
-  return NextResponse.json(await saveClinicProfile(parsed.data))
+  return NextResponse.json(await saveClinicProfile(user.clinicId, parsed.data))
 }

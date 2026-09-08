@@ -5,8 +5,8 @@ import { requireSession } from "@/lib/auth/guard"
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  return NextResponse.json(await listDashboardAppointments());
+  return NextResponse.json(await listDashboardAppointments(user.clinicId));
 }

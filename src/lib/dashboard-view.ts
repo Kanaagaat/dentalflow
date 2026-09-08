@@ -1,5 +1,4 @@
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { staffLabel } from "@/lib/staff/roster";
 import type {
   Appointment as DashboardAppointment,
@@ -98,12 +97,15 @@ export function mapCoreConversation(conversation: Conversation): ConversationDet
   };
 }
 
-export async function listDashboardConversations(filters?: {
-  status?: ConversationStatus | "all";
-  query?: string;
-}): Promise<ConversationSummary[]> {
+export async function listDashboardConversations(
+  clinicId: string,
+  filters?: {
+    status?: ConversationStatus | "all";
+    query?: string;
+  },
+): Promise<ConversationSummary[]> {
   const query = filters?.query?.trim().toLocaleLowerCase("ru-RU") ?? "";
-  return (await dentalRepository.listConversations(PRIMARY_CLINIC_ID))
+  return (await dentalRepository.listConversations(clinicId))
     .map(mapCoreConversationSummary)
     .filter((item) => !filters?.status || filters.status === "all" || item.status === filters.status)
     .filter(
@@ -114,8 +116,11 @@ export async function listDashboardConversations(filters?: {
     );
 }
 
-export async function getDashboardConversation(id: string): Promise<ConversationDetail | null> {
-  const conversation = await dentalRepository.getConversation(PRIMARY_CLINIC_ID, id);
+export async function getDashboardConversation(
+  clinicId: string,
+  id: string,
+): Promise<ConversationDetail | null> {
+  const conversation = await dentalRepository.getConversation(clinicId, id);
   return conversation ? mapCoreConversation(conversation) : null;
 }
 
@@ -132,11 +137,13 @@ export interface AppointmentLookup {
   remindersEnabled: boolean;
 }
 
-export async function loadAppointmentLookup(): Promise<AppointmentLookup> {
+export async function loadAppointmentLookup(
+  clinicId: string,
+): Promise<AppointmentLookup> {
   const [services, staff, settings] = await Promise.all([
-    dentalRepository.listServices(PRIMARY_CLINIC_ID),
-    dentalRepository.listStaff(PRIMARY_CLINIC_ID),
-    dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID),
+    dentalRepository.listServices(clinicId),
+    dentalRepository.listStaff(clinicId),
+    dentalRepository.getAgentSettings(clinicId),
   ]);
   return { services, staff, remindersEnabled: settings.remindersEnabled };
 }
@@ -171,19 +178,21 @@ export function mapCoreAppointment(
   };
 }
 
-export async function listDashboardAppointments(): Promise<DashboardAppointment[]> {
+export async function listDashboardAppointments(
+  clinicId: string,
+): Promise<DashboardAppointment[]> {
   const [appointments, lookup] = await Promise.all([
-    dentalRepository.listAppointments(PRIMARY_CLINIC_ID),
-    loadAppointmentLookup(),
+    dentalRepository.listAppointments(clinicId),
+    loadAppointmentLookup(clinicId),
   ]);
   return appointments
     .toSorted((left, right) => left.startsAt.localeCompare(right.startsAt))
     .map((appointment) => mapCoreAppointment(appointment, lookup));
 }
 
-export async function getDashboardOverview(): Promise<Overview> {
-  const conversations = await listDashboardConversations();
-  const appointments = (await listDashboardAppointments()).filter(
+export async function getDashboardOverview(clinicId: string): Promise<Overview> {
+  const conversations = await listDashboardConversations(clinicId);
+  const appointments = (await listDashboardAppointments(clinicId)).filter(
     (item) => item.status !== "cancelled" && new Date(item.end).getTime() > Date.now(),
   );
   return {
