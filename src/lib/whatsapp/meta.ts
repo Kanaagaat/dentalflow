@@ -441,20 +441,23 @@ export interface PhoneNumberInfo {
   status?: string;
 }
 
-export function checkAccessToken() {
-  return graphCall<{ id?: string; name?: string }>({ path: "me?fields=id,name" });
+/** Без аргумента проверяет токен из окружения, с аргументом — кандидата. */
+export function checkAccessToken(accessToken?: string) {
+  return graphCall<{ id?: string; name?: string }>({ path: "me?fields=id,name", accessToken });
 }
 
 /** Тип и срок жизни токена: сюда упирается «токен снова истёк». */
-export function debugAccessToken() {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN ?? "";
+export function debugAccessToken(candidate?: string) {
+  const token = candidate ?? process.env.WHATSAPP_ACCESS_TOKEN ?? "";
   const appId = process.env.WHATSAPP_APP_ID?.trim();
   const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
   return graphCall<{
     data?: {
       type?: string;
       app_id?: string;
+      application?: string;
       expires_at?: number;
+      data_access_expires_at?: number;
       is_valid?: boolean;
       scopes?: string[];
     };
@@ -470,9 +473,10 @@ export function getPhoneNumberInfo(phoneNumberId: string) {
   });
 }
 
-export function listPhoneNumbers(businessAccountId: string) {
+export function listPhoneNumbers(businessAccountId: string, accessToken?: string) {
   return graphCall<{ data?: PhoneNumberInfo[] }>({
     path: `${encodeURIComponent(businessAccountId)}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,platform_type,code_verification_status,name_status,status`,
+    accessToken,
   });
 }
 

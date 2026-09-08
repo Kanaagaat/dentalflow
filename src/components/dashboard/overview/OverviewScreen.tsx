@@ -24,7 +24,9 @@ import styles from "./OverviewScreen.module.css"
 
 export function OverviewScreen() {
   const { data, error, isLoading, reload } =
-    useAsyncData<Overview>("/api/dashboard/overview")
+    // Обзор — экран, который держат открытым весь день: новые обращения и
+    // очередь передачи человеку должны появляться на нём сами.
+    useAsyncData<Overview>("/api/dashboard/overview", 30_000)
 
   return (
     <>

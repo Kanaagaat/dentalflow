@@ -7,26 +7,23 @@ import type {
   AvailabilityRule,
   ExceptionType,
   Schedule,
-  TimeRange,
   VacationPeriod,
   Weekday,
 } from "@/lib/types"
 import { PageHeader } from "../layout/PageHeader"
 import { AppointmentsPanel } from "./AppointmentsPanel"
+import { WeekScheduleEditor } from "./WeekScheduleEditor"
 import { VacationsPanel } from "./VacationsPanel"
 import { Panel } from "../ui/Panel"
 import { Button, IconButton } from "../ui/Button"
-import { Field, Select, Switch, TextInput } from "../ui/Field"
+import { Field, Select, TextInput } from "../ui/Field"
 import { StatusBadge } from "../ui/StatusBadge"
 import { EmptyBlock, ErrorBlock, FormMessage, LoadingRows } from "../ui/States"
 import { useAsyncData } from "../hooks/useAsyncData"
 import { apiSend } from "../api"
-import { EXCEPTION_TYPE_LABEL, WEEKDAY_LABEL } from "../labels"
+import { EXCEPTION_TYPE_LABEL } from "../labels"
 import { formatDateLabel, todayIsoDate } from "../format"
 import styles from "./ScheduleScreen.module.css"
-
-const DEFAULT_INTERVAL: TimeRange = { start: "09:00", end: "18:00" }
-const DEFAULT_BREAK: TimeRange = { start: "13:00", end: "14:00" }
 
 export function ScheduleScreen() {
   const { data, error, isLoading, reload } =
@@ -147,15 +144,11 @@ export function ScheduleScreen() {
             title="Рабочие дни"
             description="Время приема и перерывы для каждого дня недели."
           >
-            <div className={styles.days}>
-              {rules.map((rule) => (
-                <DayRuleCard
-                  key={rule.weekday}
-                  rule={rule}
-                  onChange={(patch) => updateRule(rule.weekday, patch)}
-                />
-              ))}
-            </div>
+            <WeekScheduleEditor
+              rules={rules}
+              idPrefix="clinic-week"
+              onChange={updateRule}
+            />
           </Panel>
 
           <VacationsPanel vacations={vacations} />
@@ -174,150 +167,6 @@ export function ScheduleScreen() {
         </div>
       ) : null}
     </>
-  )
-}
-
-function DayRuleCard({
-  rule,
-  onChange,
-}: {
-  rule: AvailabilityRule
-  onChange: (patch: Partial<AvailabilityRule>) => void
-}) {
-  const interval = rule.intervals[0] ?? DEFAULT_INTERVAL
-  const dayName = WEEKDAY_LABEL[rule.weekday]
-
-  return (
-    <fieldset className={styles.day}>
-      <legend className={styles.dayLegend}>{dayName}</legend>
-
-      <Switch
-        id={`working-${rule.weekday}`}
-        checked={rule.isWorkingDay}
-        label="Рабочий день"
-        onChange={(checked) =>
-          onChange({
-            isWorkingDay: checked,
-            intervals: checked
-              ? rule.intervals.length
-                ? rule.intervals
-                : [DEFAULT_INTERVAL]
-              : rule.intervals,
-          })
-        }
-      />
-
-      {rule.isWorkingDay ? (
-        <>
-          <div className={styles.timeRow}>
-            <Field label="Начало" htmlFor={`start-${rule.weekday}`}>
-              <TextInput
-                id={`start-${rule.weekday}`}
-                type="time"
-                step={900}
-                value={interval.start}
-                onChange={(event) =>
-                  onChange({
-                    intervals: [{ ...interval, start: event.target.value }],
-                  })
-                }
-              />
-            </Field>
-            <Field label="Конец" htmlFor={`end-${rule.weekday}`}>
-              <TextInput
-                id={`end-${rule.weekday}`}
-                type="time"
-                step={900}
-                value={interval.end}
-                onChange={(event) =>
-                  onChange({
-                    intervals: [{ ...interval, end: event.target.value }],
-                  })
-                }
-              />
-            </Field>
-          </div>
-
-          <fieldset className={styles.breaks}>
-            <legend className={styles.breaksTitle}>Перерывы</legend>
-            {rule.breaks.length === 0 ? (
-              <p className={styles.breaksEmpty}>Без перерывов</p>
-            ) : (
-              <ul className={styles.breakList}>
-                {rule.breaks.map((item, index) => (
-                  <li className={styles.breakRow} key={`${rule.weekday}-${index}`}>
-                    <Field
-                      label="Начало"
-                      htmlFor={`break-start-${rule.weekday}-${index}`}
-                    >
-                      <TextInput
-                        id={`break-start-${rule.weekday}-${index}`}
-                        type="time"
-                        step={900}
-                        aria-label={`Начало перерыва ${index + 1}, ${dayName}`}
-                        value={item.start}
-                        onChange={(event) =>
-                          onChange({
-                            breaks: rule.breaks.map((current, position) =>
-                              position === index
-                                ? { ...current, start: event.target.value }
-                                : current
-                            ),
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label="Конец"
-                      htmlFor={`break-end-${rule.weekday}-${index}`}
-                    >
-                      <TextInput
-                        id={`break-end-${rule.weekday}-${index}`}
-                        type="time"
-                        step={900}
-                        aria-label={`Конец перерыва ${index + 1}, ${dayName}`}
-                        value={item.end}
-                        onChange={(event) =>
-                          onChange({
-                            breaks: rule.breaks.map((current, position) =>
-                              position === index
-                                ? { ...current, end: event.target.value }
-                                : current
-                            ),
-                          })
-                        }
-                      />
-                    </Field>
-                    <IconButton
-                      label={`Удалить перерыв ${item.start}–${item.end}, ${dayName}`}
-                      icon={<Trash2 size={18} aria-hidden="true" />}
-                      tone="danger"
-                      onClick={() =>
-                        onChange({
-                          breaks: rule.breaks.filter(
-                            (_current, position) => position !== index
-                          ),
-                        })
-                      }
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <Button
-              variant="ghost"
-              icon={<Plus size={18} aria-hidden="true" />}
-              onClick={() => onChange({ breaks: [...rule.breaks, DEFAULT_BREAK] })}
-            >
-              Добавить перерыв
-            </Button>
-          </fieldset>
-        </>
-      ) : (
-        <p className={styles.dayOff}>Приемов нет — агент не предложит это время.</p>
-      )}
-    </fieldset>
   )
 }
 

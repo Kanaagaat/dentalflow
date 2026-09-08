@@ -19,6 +19,8 @@ export interface SandboxSummary {
   services: number;
   /** Есть ли хотя бы один рабочий день: без него агент не предложит время. */
   hasWorkingDays: boolean;
+  /** Сколько врачей принимает — ноль означает работу по общему расписанию. */
+  staff: number;
   clinicName: string;
 }
 
@@ -30,13 +32,15 @@ export interface SandboxSummary {
 export async function prepareAgentSandbox(
   clearActivity: boolean,
 ): Promise<SandboxSummary> {
-  const [clinic, settings, services, availability, exceptions] = await Promise.all([
-    dentalRepository.getClinic(PRIMARY_CLINIC_ID),
-    dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID),
-    dentalRepository.listServices(PRIMARY_CLINIC_ID),
-    dentalRepository.listAvailability(PRIMARY_CLINIC_ID),
-    dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID),
-  ]);
+  const [clinic, settings, services, availability, exceptions, staff] =
+    await Promise.all([
+      dentalRepository.getClinic(PRIMARY_CLINIC_ID),
+      dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID),
+      dentalRepository.listServices(PRIMARY_CLINIC_ID),
+      dentalRepository.listAvailability(PRIMARY_CLINIC_ID),
+      dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID),
+      dentalRepository.listStaff(PRIMARY_CLINIC_ID),
+    ]);
 
   await dentalRepository.resetSandbox(SANDBOX_CLINIC_ID, clinic, settings, {
     clearActivity,
@@ -53,6 +57,19 @@ export async function prepareAgentSandbox(
       ...service,
       id: `sandbox_${service.id}`,
       clinicId: SANDBOX_CLINIC_ID,
+    });
+  }
+  // Сотрудники копируются после услуг: их услуги ссылаются на строки, которые
+  // предыдущий цикл только что создал, и идентификаторы услуг тоже с префиксом.
+  for (const member of staff) {
+    await dentalRepository.upsertStaff(SANDBOX_CLINIC_ID, {
+      ...member,
+      id: `sandbox_${member.id}`,
+      clinicId: SANDBOX_CLINIC_ID,
+      services: member.services.map((rate) => ({
+        ...rate,
+        serviceId: `sandbox_${rate.serviceId}`,
+      })),
     });
   }
   for (const rule of availability) {
@@ -73,6 +90,7 @@ export async function prepareAgentSandbox(
   return {
     services: services.filter((item) => item.isActive).length,
     hasWorkingDays: availability.some((rule) => rule.enabled),
+    staff: staff.filter((item) => item.isActive).length,
     clinicName: clinic.name,
   };
 }

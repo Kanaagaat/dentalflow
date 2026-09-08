@@ -47,6 +47,9 @@ import {
 import { formatRelativeTime, formatTime, formatWaiting } from "../format"
 import styles from "./ConversationsScreen.module.css"
 
+const LIST_REFRESH_MS = 15_000
+const THREAD_REFRESH_MS = 5_000
+
 const DELIVERY_ICON: Record<MessageDeliveryStatus, ReactNode> = {
   sent: <Check size={13} aria-hidden="true" />,
   failed: <TriangleAlert size={13} aria-hidden="true" />,
@@ -79,13 +82,17 @@ export function ConversationsScreen({
   const [query, setQuery] = useState("")
   const debouncedQuery = useDebouncedValue(query)
 
+  // Сообщения приходят из WhatsApp когда угодно. Открытый диалог обновляется
+  // чаще списка: администратор смотрит именно в него и ждёт ответа пациента.
   const list = useAsyncData<ConversationSummary[]>(
     `/api/dashboard/conversations?status=${encodeURIComponent(
       status
-    )}&q=${encodeURIComponent(debouncedQuery)}`
+    )}&q=${encodeURIComponent(debouncedQuery)}`,
+    LIST_REFRESH_MS
   )
   const detail = useAsyncData<ConversationDetail>(
-    selectedId ? `/api/dashboard/conversations/${selectedId}` : null
+    selectedId ? `/api/dashboard/conversations/${selectedId}` : null,
+    THREAD_REFRESH_MS
   )
 
   const [isActing, setIsActing] = useState(false)
@@ -378,13 +385,23 @@ function ConversationThread({
 }) {
   const isHumanActive = conversation.status === "human_active"
   const messagesRef = useRef<HTMLOListElement>(null)
+  const isAtBottomRef = useRef(true)
 
   // Лента переписки прокручивается внутри себя. Без этого свежий ответ и его
   // статус доставки оказываются ниже видимой области.
+  //
+  // Переписка обновляется сама, поэтому вниз прокручиваем только когда там уже
+  // и находимся: иначе входящее сообщение выдёргивало бы из истории, которую
+  // администратор в этот момент читает.
   useEffect(() => {
     const list = messagesRef.current
-    if (list) list.scrollTop = list.scrollHeight
+    if (list && isAtBottomRef.current) list.scrollTop = list.scrollHeight
   }, [conversation.id, conversation.messages.length])
+
+  // Новый диалог всегда открывается на последнем сообщении.
+  useEffect(() => {
+    isAtBottomRef.current = true
+  }, [conversation.id])
 
   return (
     <div className={styles.thread}>
@@ -428,7 +445,14 @@ function ConversationThread({
         </div>
       ) : null}
 
-      <ol className={styles.messages} ref={messagesRef}>
+      <ol
+        className={styles.messages}
+        ref={messagesRef}
+        onScroll={(event) => {
+          const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+          isAtBottomRef.current = scrollHeight - scrollTop - clientHeight < 48
+        }}
+      >
         {conversation.messages.map((message) => (
           <MessageRow
             key={message.id}

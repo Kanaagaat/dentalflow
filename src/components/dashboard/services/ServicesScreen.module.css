@@ -162,6 +162,5 @@
 @media (min-width: 700px) {
   .formRow {
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    align-items: start;
   }
 }

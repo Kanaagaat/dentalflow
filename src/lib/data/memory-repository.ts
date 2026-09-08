@@ -12,6 +12,7 @@ import type {
   DashboardSummary,
   DentalService,
   Message,
+  StaffMember,
 } from "@/lib/domain-types";
 import type {
   DentalRepository,
@@ -52,6 +53,14 @@ function cloneConversation(conversation: Conversation): Conversation {
           })),
         }
       : conversation.bookingDraft,
+  };
+}
+
+function cloneStaff(staff: StaffMember): StaffMember {
+  return {
+    ...staff,
+    schedule: staff.schedule.map((rule) => ({ ...rule })),
+    services: staff.services.map((rate) => ({ ...rate })),
   };
 }
 
@@ -127,6 +136,55 @@ export class MemoryDentalRepository implements DentalRepository {
     const created = { ...service, clinicId };
     state().services.push(created);
     return created;
+  }
+
+  async listStaff(clinicId: string): Promise<StaffMember[]> {
+    return state()
+      .staff.filter((item) => item.clinicId === clinicId)
+      .toSorted(
+        (left, right) =>
+          left.lastName.localeCompare(right.lastName, "ru") ||
+          left.firstName.localeCompare(right.firstName, "ru"),
+      )
+      .map(cloneStaff);
+  }
+
+  async getStaff(clinicId: string, staffId: string): Promise<StaffMember | null> {
+    const staff = state().staff.find(
+      (item) => item.clinicId === clinicId && item.id === staffId,
+    );
+    return staff ? cloneStaff(staff) : null;
+  }
+
+  async upsertStaff(clinicId: string, staff: StaffMember): Promise<StaffMember> {
+    const next = cloneStaff({ ...staff, clinicId });
+    const index = state().staff.findIndex(
+      (item) => item.clinicId === clinicId && item.id === staff.id,
+    );
+    if (index === -1) {
+      state().staff.push(next);
+    } else {
+      // Услуги и расписание заменяются целиком: контракт обещает сохранение
+      // сотрудника, а не слияние с тем, что лежало раньше.
+      state().staff[index] = { ...next, createdAt: state().staff[index].createdAt };
+    }
+    return cloneStaff(next);
+  }
+
+  async deleteStaff(clinicId: string, staffId: string): Promise<boolean> {
+    const before = state().staff.length;
+    state().staff = state().staff.filter(
+      (item) => !(item.clinicId === clinicId && item.id === staffId),
+    );
+    // Записи на приём остаются: удалять чужую запись из календаря вместе с
+    // сотрудником нельзя, пациент о ней уже знает. В Postgres то же делает
+    // `on delete set null`.
+    for (const appointment of state().appointments) {
+      if (appointment.clinicId === clinicId && appointment.staffId === staffId) {
+        appointment.staffId = null;
+      }
+    }
+    return state().staff.length !== before;
   }
 
   async listAvailability(clinicId: string): Promise<AvailabilityRule[]> {
@@ -229,8 +287,13 @@ export class MemoryDentalRepository implements DentalRepository {
   ): Promise<Appointment> {
     const startsAt = new Date(input.startsAt).getTime();
     const endsAt = new Date(input.endsAt).getTime();
+    // Пересечение считается в пределах одного врача — так же, как исключающее
+    // ограничение в Postgres. Пока сотрудников нет, staffId пустой у всех
+    // записей, и правило совпадает с прежним «одна запись на время».
+    const staffId = input.staffId ?? null;
     const overlap = (await this.listAppointments(clinicId)).some((item) => {
       if (item.status !== "confirmed") return false;
+      if ((item.staffId ?? null) !== staffId) return false;
       const existingStart = new Date(item.startsAt).getTime();
       const existingEnd = new Date(item.endsAt).getTime();
       return startsAt < existingEnd && endsAt > existingStart;
@@ -241,6 +304,7 @@ export class MemoryDentalRepository implements DentalRepository {
       ...input,
       id: randomUUID(),
       clinicId,
+      staffId,
       status: "confirmed",
       reminderSentAt: input.reminderSentAt ?? null,
       createdAt: new Date().toISOString(),
@@ -489,6 +553,7 @@ export class MemoryDentalRepository implements DentalRepository {
     const data = state();
 
     data.services = data.services.filter((item) => item.clinicId !== clinicId);
+    data.staff = data.staff.filter((item) => item.clinicId !== clinicId);
     data.availability = data.availability.filter((item) => item.clinicId !== clinicId);
     data.availabilityExceptions = data.availabilityExceptions.filter(
       (item) => item.clinicId !== clinicId,
@@ -513,6 +578,7 @@ export class MemoryDentalRepository implements DentalRepository {
       await this.listConversations(clinicId),
       await this.listAppointments(clinicId),
       await this.listServices(clinicId),
+      await this.listStaff(clinicId),
       await this.listAvailability(clinicId),
       await this.getAgentSettings(clinicId),
     );
@@ -528,6 +594,7 @@ export function buildDashboard(
   conversations: Conversation[],
   appointments: Appointment[],
   services: DentalService[],
+  staff: StaffMember[],
   availability: AvailabilityRule[],
   agentSettings: AgentSettings,
 ): DashboardSummary {
@@ -552,6 +619,7 @@ export function buildDashboard(
       automationRate: rate,
     },
     services,
+    staff,
     availability,
     appointments: upcoming.toSorted((a, b) => a.startsAt.localeCompare(b.startsAt)),
     conversations,

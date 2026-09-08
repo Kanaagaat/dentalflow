@@ -292,3 +292,9 @@
     min-width: 0;
   }
 }
+
+.staffName {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}

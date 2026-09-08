@@ -82,6 +82,8 @@ export interface Appointment {
   patientPhone: string
   serviceId: string
   serviceName: string
+  /** Врач, который принимает. null — сотрудники не заведены или запись старая. */
+  staffName?: string | null
   start: string
   end: string
   status: AppointmentStatus
@@ -190,3 +192,56 @@ export interface Overview {
 export interface ApiError {
   error: string
 }
+
+// ─── Клиника и сотрудники ──────────────────────────────────────────────────
+
+/**
+ * Как устроены цены в клинике.
+ *
+ * `shared` — один прайс на всех: цена услуги не зависит от врача.
+ * `per_staff` — у каждого сотрудника своя цена, а прайс из раздела «Услуги»
+ * остаётся значением по умолчанию для тех, кто цену не менял.
+ */
+export type PricingMode = "shared" | "per_staff"
+
+export interface ClinicProfile {
+  name: string
+  phone: string
+  address: string
+  timezone: string
+  pricingMode: PricingMode
+}
+
+export type ClinicProfileInput = ClinicProfile
+
+/**
+ * Услуга сотрудника.
+ *
+ * Запись в списке означает «сотрудник оказывает эту услугу». `price: null` —
+ * оказывает по общей цене клиники; это не то же самое, что отсутствие записи.
+ */
+export interface StaffServiceRate {
+  serviceId: string
+  price: ServicePrice | null
+  /** null — длительность из общего каталога услуг. */
+  durationMinutes: number | null
+}
+
+export type ScheduleMode = "clinic" | "custom"
+
+export interface StaffMember {
+  id: string
+  firstName: string
+  lastName: string
+  /** «Терапевт», «Ортодонт», «Гигиенист» — свободный текст. */
+  specialty: string
+  isActive: boolean
+  scheduleMode: ScheduleMode
+  /** Семь дней недели. Заполняется всегда, применяется при `scheduleMode: "custom"`. */
+  schedule: AvailabilityRule[]
+  /** Пустой список — сотрудник оказывает все услуги клиники по её ценам. */
+  services: StaffServiceRate[]
+  updatedAt: string
+}
+
+export type StaffInput = Omit<StaffMember, "id" | "updatedAt">

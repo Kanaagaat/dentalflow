@@ -15,7 +15,6 @@ import type {
 import type {
   AgentSettings,
   AvailabilityException,
-  AvailabilityRule,
   DentalService,
 } from "@/lib/domain-types";
 
@@ -29,12 +28,62 @@ import type {
  */
 
 /** Админка нумерует дни по ISO (1 — понедельник, 7 — воскресенье), ядро — как JavaScript (0 — воскресенье). */
-function toDomainDay(weekday: Weekday): number {
+export function toDomainDay(weekday: Weekday): number {
   return weekday === 7 ? 0 : weekday;
 }
 
-function toDashboardWeekday(dayOfWeek: number): Weekday {
+export function toDashboardWeekday(dayOfWeek: number): Weekday {
   return (dayOfWeek === 0 ? 7 : dayOfWeek) as Weekday;
+}
+
+/**
+ * Правило рабочего дня в том виде, в каком его хранит ядро.
+ *
+ * У клиники и у сотрудника это разные таблицы, но одинаковые поля, и перевод в
+ * недельную сетку админки для них один — иначе рабочие часы врача и клиники
+ * отображались бы по разным правилам.
+ */
+export interface DayRuleParts {
+  dayOfWeek: number;
+  enabled: boolean;
+  startTime: string;
+  endTime: string;
+  breakStart: string | null;
+  breakEnd: string | null;
+}
+
+/** Семь дней недели для экрана: отсутствующий в хранилище день — выходной. */
+export function toDashboardWeek(rules: DayRuleParts[]): DashboardRule[] {
+  const byWeekday = new Map(rules.map((rule) => [toDashboardWeekday(rule.dayOfWeek), rule]));
+  return ([1, 2, 3, 4, 5, 6, 7] as Weekday[]).map((weekday) => {
+    const rule = byWeekday.get(weekday);
+    if (!rule) return { weekday, isWorkingDay: false, intervals: [], breaks: [] };
+    return {
+      weekday,
+      isWorkingDay: rule.enabled,
+      intervals: rule.enabled ? [{ start: rule.startTime, end: rule.endTime }] : [],
+      breaks:
+        rule.breakStart && rule.breakEnd
+          ? [{ start: rule.breakStart, end: rule.breakEnd }]
+          : [],
+    };
+  });
+}
+
+/** Обратный перевод: недельная сетка экрана — в правила ядра. */
+export function toDomainWeek(rules: DashboardRule[]): DayRuleParts[] {
+  return rules.map((rule) => {
+    const interval = rule.intervals[0] ?? { start: "09:00", end: "18:00" };
+    const pause = rule.breaks[0] ?? null;
+    return {
+      dayOfWeek: toDomainDay(rule.weekday),
+      enabled: rule.isWorkingDay,
+      startTime: interval.start,
+      endTime: interval.end,
+      breakStart: pause?.start ?? null,
+      breakEnd: pause?.end ?? null,
+    };
+  });
 }
 
 // ─── Услуги ────────────────────────────────────────────────────────────────
@@ -118,20 +167,6 @@ export async function saveDashboardService(
 
 // ─── Расписание ────────────────────────────────────────────────────────────
 
-function toDashboardRule(rule: AvailabilityRule): DashboardRule {
-  return {
-    weekday: toDashboardWeekday(rule.dayOfWeek),
-    isWorkingDay: rule.enabled,
-    intervals: rule.enabled
-      ? [{ start: rule.startTime, end: rule.endTime }]
-      : [],
-    breaks:
-      rule.breakStart && rule.breakEnd
-        ? [{ start: rule.breakStart, end: rule.breakEnd }]
-        : [],
-  };
-}
-
 function toDashboardException(exception: AvailabilityException): DashboardException {
   return {
     id: exception.id,
@@ -151,18 +186,10 @@ export async function getDashboardSchedule(): Promise<Schedule> {
     dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID),
   ]);
 
-  const byWeekday = new Map(rules.map((rule) => [toDashboardWeekday(rule.dayOfWeek), rule]));
-  const week: DashboardRule[] = ([1, 2, 3, 4, 5, 6, 7] as Weekday[]).map((weekday) => {
-    const rule = byWeekday.get(weekday);
+  return {
     // День, которого нет в базе, — выходной. Экран расписания всегда показывает
     // все семь дней, иначе неделя выглядит обрезанной.
-    return rule
-      ? toDashboardRule(rule)
-      : { weekday, isWorkingDay: false, intervals: [], breaks: [] };
-  });
-
-  return {
-    rules: week,
+    rules: toDashboardWeek(rules),
     // Отпуска живут на отдельном экране и в отдельном endpoint'е — в расписании
     // они не показываются, чтобы не дублировать одну запись в двух местах.
     exceptions: exceptions

@@ -12,6 +12,7 @@
     "admin:create": "node --import tsx scripts/admin-create.ts",
     "admin:password": "node --import tsx scripts/admin-password.ts",
     "whatsapp:doctor": "node --import tsx scripts/whatsapp-doctor.ts",
+    "whatsapp:token": "node --import tsx scripts/whatsapp-token.ts",
     "whatsapp:register": "node --import tsx scripts/whatsapp-register.ts"
   },
   "dependencies": {

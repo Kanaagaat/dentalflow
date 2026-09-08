@@ -20,6 +20,8 @@ import {
   type GraphResult,
   type PhoneNumberInfo,
 } from "@/lib/whatsapp/meta";
+import { upsertEnvValues } from "./env-file";
+import { linkedVercelProject, pushVercelEnv } from "./vercel-env";
 import { color, createPrompter, loadEnvFiles, parseArgs, type Prompter } from "./cli";
 
 const HELP = `DentalFlow · регистрация номера WhatsApp
@@ -263,11 +265,35 @@ async function main(): Promise<void> {
       }
     }
 
+    // Раньше id номера печатался с просьбой перенести его руками. Именно на этом
+    // шаге деплой оставался со старым номером, а доктор локально был зелёным.
     console.log("");
-    console.log(color.bold("Готово. Осталось два действия:"));
-    console.log(`  1. Положить в .env.local и в переменные деплоя:`);
-    console.log(color.cyan(`     WHATSAPP_PHONE_NUMBER_ID=${phoneNumberId}`));
-    console.log(`  2. Проверить связку целиком: ${color.cyan("npm run whatsapp:doctor")}`);
+    console.log(color.bold(`Шаг 6. Записать WHATSAPP_PHONE_NUMBER_ID=${phoneNumberId}.`));
+    if (await prompter.confirm("Сохранить в .env.local")) {
+      const changed = upsertEnvValues({ WHATSAPP_PHONE_NUMBER_ID: phoneNumberId });
+      console.log(
+        changed.length > 0
+          ? color.green("+ Записано в .env.local.")
+          : color.dim("В .env.local уже стоял этот номер."),
+      );
+    }
+
+    const project = linkedVercelProject();
+    if (project && (await prompter.confirm(`Отправить в переменные production проекта ${project}`))) {
+      const pushed = await pushVercelEnv("WHATSAPP_PHONE_NUMBER_ID", phoneNumberId);
+      if (pushed.ok) {
+        console.log(color.green("+ Переменная обновлена на Vercel."));
+        console.log(
+          color.yellow("  Подхватится только новым деплоем: npx vercel deploy --prod"),
+        );
+      } else {
+        console.log(color.red(`x Не удалось обновить: ${pushed.message}`));
+      }
+    }
+
+    console.log("");
+    console.log(color.bold("Готово."));
+    console.log(`  Проверить связку целиком: ${color.cyan("npm run whatsapp:doctor")}`);
     console.log("");
     console.log(
       color.dim(

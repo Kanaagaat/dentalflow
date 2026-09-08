@@ -18,6 +18,7 @@ import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import { createSafeFallbackReply, getSafetyReason } from "@/lib/agent/safe-fallback";
 import { listAvailableSlots } from "@/lib/booking/slots";
+import { slotLabelWithStaff } from "@/lib/staff/roster";
 import { dentalRepository } from "@/lib/data/repository";
 import type {
   AgentSettings,
@@ -164,10 +165,20 @@ async function refreshedSlotsReply(
   text: string,
   kazakh: boolean,
 ): Promise<AgentReply> {
-  const clinic = await dentalRepository.getClinic(input.clinicId);
-  const slots = (await listAvailableSlots(input.clinicId, service.durationMinutes, 5)).map((slot) => ({
+  const [clinic, staff] = await Promise.all([
+    dentalRepository.getClinic(input.clinicId),
+    dentalRepository.listStaff(input.clinicId),
+  ]);
+  const providers = staff.filter((item) => item.isActive).length;
+  const slots = (await listAvailableSlots(input.clinicId, service.durationMinutes, 5, undefined, {
+    serviceId: service.id,
+  })).map((slot) => ({
     ...slot,
-    label: formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+    label: slotLabelWithStaff(
+      formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+      slot.staffName,
+      providers,
+    ),
   }));
   await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
     serviceId: service.id,
@@ -192,6 +203,8 @@ async function createConfirmedAppointment(
   service: DentalService,
   startsAt: string,
   kazakh: boolean,
+  /** Врач из выбранного слота: пациент выбирал время вместе с ним. */
+  staffId: string | null,
 ): Promise<AgentReply> {
   const clinic = await dentalRepository.getClinic(input.clinicId);
   const selectedDate = dateKeyInTimeZone(startsAt, clinic.timezone);
@@ -200,6 +213,7 @@ async function createConfirmedAppointment(
     service.durationMinutes,
     60,
     selectedDate,
+    { serviceId: service.id, staffId },
   )).find((slot) => slot.startsAt === startsAt);
 
   if (!available) {
@@ -220,6 +234,9 @@ async function createConfirmedAppointment(
       serviceId: service.id,
       startsAt: available.startsAt,
       endsAt: available.endsAt,
+      // Врача берём из свободного слота: расписание уже проверило, что он
+      // принимает в это время и оказывает эту услугу.
+      staffId: available.staffId ?? null,
       source: input.externalId ? "whatsapp" : "simulator",
     });
     await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
@@ -315,7 +332,13 @@ async function handleBookingDraft(
 
   if (selection.kind === "matched") {
     if (confirms) {
-      return await createConfirmedAppointment(input, service, selection.slot.startsAt, kazakh);
+      return await createConfirmedAppointment(
+        input,
+        service,
+        selection.slot.startsAt,
+        kazakh,
+        selection.slot.staffId ?? null,
+      );
     }
     await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
       serviceId: service.id,
@@ -333,7 +356,16 @@ async function handleBookingDraft(
   }
 
   if (confirms && draft.selectedStartsAt) {
-    return await createConfirmedAppointment(input, service, draft.selectedStartsAt, kazakh);
+    const selected = draft.offeredSlots.find(
+      (slot) => slot.startsAt === draft.selectedStartsAt,
+    );
+    return await createConfirmedAppointment(
+      input,
+      service,
+      draft.selectedStartsAt,
+      kazakh,
+      selected?.staffId ?? null,
+    );
   }
 
   if (confirms) {
@@ -473,16 +505,23 @@ async function tryConfirmedFallbackBooking(input: ProcessMessageInput): Promise<
   const service =
     services.find((item) => item.id === draft.serviceId);
   if (!service) return null;
-  const available = (await listAvailableSlots(input.clinicId, service.durationMinutes, 60)).find(
-    (slot) => slot.startsAt === startsAt,
-  );
+  const offered = draft.offeredSlots.find((slot) => slot.startsAt === startsAt);
+  const available = (await listAvailableSlots(
+    input.clinicId,
+    service.durationMinutes,
+    60,
+    undefined,
+    { serviceId: service.id, staffId: offered?.staffId ?? null },
+  )).find((slot) => slot.startsAt === startsAt);
   if (!available) {
     return {
       text: "Это время уже недоступно. Покажу актуальные свободные интервалы.",
       mode: "safe_fallback",
       intent: `Запись: ${service.name}`,
       handoff: false,
-      slots: await listAvailableSlots(input.clinicId, service.durationMinutes, 5),
+      slots: await listAvailableSlots(input.clinicId, service.durationMinutes, 5, undefined, {
+        serviceId: service.id,
+      }),
     };
   }
   const appointment = await dentalRepository.createAppointment(input.clinicId, {
@@ -491,6 +530,7 @@ async function tryConfirmedFallbackBooking(input: ProcessMessageInput): Promise<
     serviceId: service.id,
     startsAt: available.startsAt,
     endsAt: available.endsAt,
+    staffId: available.staffId ?? null,
     source: "simulator",
   });
   return {

@@ -1,5 +1,6 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
+import { staffLabel } from "@/lib/staff/roster";
 import type {
   Appointment as DashboardAppointment,
   ConversationDetail,
@@ -14,6 +15,7 @@ import type {
   Conversation,
   DentalService,
   Message,
+  StaffMember,
 } from "@/lib/domain-types";
 
 function handoffReason(reason: string | null): HandoffReason | null {
@@ -126,15 +128,17 @@ export async function getDashboardConversation(id: string): Promise<Conversation
  */
 export interface AppointmentLookup {
   services: DentalService[];
+  staff: StaffMember[];
   remindersEnabled: boolean;
 }
 
 export async function loadAppointmentLookup(): Promise<AppointmentLookup> {
-  const [services, settings] = await Promise.all([
+  const [services, staff, settings] = await Promise.all([
     dentalRepository.listServices(PRIMARY_CLINIC_ID),
+    dentalRepository.listStaff(PRIMARY_CLINIC_ID),
     dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID),
   ]);
-  return { services, remindersEnabled: settings.remindersEnabled };
+  return { services, staff, remindersEnabled: settings.remindersEnabled };
 }
 
 export function mapCoreAppointment(
@@ -142,12 +146,18 @@ export function mapCoreAppointment(
   lookup: AppointmentLookup,
 ): DashboardAppointment {
   const service = lookup.services.find((item) => item.id === appointment.serviceId);
+  // Удалённый сотрудник оставляет запись без имени врача, а не без записи:
+  // пациент о приёме уже знает.
+  const staff = appointment.staffId
+    ? lookup.staff.find((item) => item.id === appointment.staffId)
+    : undefined;
   return {
     id: appointment.id,
     patientName: appointment.patientName,
     patientPhone: appointment.patientPhone,
     serviceId: appointment.serviceId,
     serviceName: service?.name ?? "Стоматологический приём",
+    staffName: staff ? staffLabel(staff) : null,
     start: appointment.startsAt,
     end: appointment.endsAt,
     status: appointment.status,

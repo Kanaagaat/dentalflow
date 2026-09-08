@@ -1,7 +1,14 @@
 .field {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+/* Инпут прижат к низу поля: подписи разной высоты не должны разводить
+   соседние инпуты по вертикали. */
+.controlSlot {
+  margin-top: auto;
 }
 
 .label {

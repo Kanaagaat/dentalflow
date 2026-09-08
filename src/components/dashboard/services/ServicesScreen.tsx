@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { CircleAlert, ListChecks, Pencil, Plus } from "lucide-react"
-import type { PriceType, Service, ServiceInput } from "@/lib/types"
+import type { ClinicProfile, PriceType, Service, ServiceInput } from "@/lib/types"
 import { PageHeader } from "../layout/PageHeader"
 import { Panel } from "../ui/Panel"
 import { Button } from "../ui/Button"
@@ -132,6 +132,7 @@ function toInput(draft: Draft): ServiceInput {
 export function ServicesScreen() {
   const { data, error, isLoading, reload, replace } =
     useAsyncData<Service[]>("/api/dashboard/services")
+  const { data: clinic } = useAsyncData<ClinicProfile>("/api/dashboard/clinic")
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
@@ -199,7 +200,11 @@ export function ServicesScreen() {
     <>
       <PageHeader
         title="Услуги и цены"
-        description="Агент называет только эти цены. Если услуги нет — отправляет утвержденное направление."
+        description={
+          clinic?.pricingMode === "per_staff"
+            ? "Общий прайс клиники. У сотрудника со своей ценой агент назовет его цену, у остальных — эту. Если услуги нет, агент отправит утвержденное направление."
+            : "Агент называет только эти цены. Если услуги нет — отправляет утвержденное направление."
+        }
         action={
           <Button
             variant="primary"

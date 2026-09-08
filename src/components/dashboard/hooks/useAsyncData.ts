@@ -11,8 +11,16 @@ export interface AsyncData<T> {
   replace: (value: T) => void
 }
 
-/** Передайте `null` вместо адреса, чтобы отложить запрос. */
-export function useAsyncData<T>(url: string | null): AsyncData<T> {
+/**
+ * Передайте `null` вместо адреса, чтобы отложить запрос.
+ *
+ * `refreshMs` включает фоновое обновление: переписка в WhatsApp приходит в
+ * любой момент, и без него администратор видел новое сообщение пациента только
+ * после перезагрузки страницы. Фоновый запрос идёт молча — без спиннера и без
+ * очистки данных при сетевой ошибке, иначе открытый диалог мигал бы каждые
+ * несколько секунд.
+ */
+export function useAsyncData<T>(url: string | null, refreshMs = 0): AsyncData<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(url !== null)
@@ -47,6 +55,31 @@ export function useAsyncData<T>(url: string | null): AsyncData<T> {
 
     return () => controller.abort()
   }, [url, attempt])
+
+  useEffect(() => {
+    if (url === null || refreshMs <= 0) return
+
+    const controller = new AbortController()
+    const timer = setInterval(() => {
+      // Вкладка в фоне ничего не показывает: запросы в это время только жгут
+      // лимиты Vercel и соединения базы.
+      if (document.visibilityState !== "visible") return
+      apiGet<T>(url, controller.signal)
+        .then((value) => {
+          setData(value)
+          setError(null)
+        })
+        .catch(() => {
+          // Разрыв связи на секунду не должен стирать открытую переписку:
+          // следующая попытка через refreshMs.
+        })
+    }, refreshMs)
+
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+    }
+  }, [url, refreshMs])
 
   const reload = useCallback(() => setAttempt((value) => value + 1), [])
 

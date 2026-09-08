@@ -325,6 +325,9 @@ function AppointmentsTable({
               </td>
               <td role="cell" data-label="Услуга">
                 {item.serviceName}
+                {item.staffName ? (
+                  <span className={styles.staffName}>{item.staffName}</span>
+                ) : null}
               </td>
               <td role="cell" data-label="Статус">
                 <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
@@ -383,6 +386,12 @@ function AppointmentsList({
                     <dt>Услуга</dt>
                     <dd>{item.serviceName}</dd>
                   </div>
+                  {item.staffName ? (
+                    <div className={styles.cardFact}>
+                      <dt>Врач</dt>
+                      <dd>{item.staffName}</dd>
+                    </div>
+                  ) : null}
                   <div className={styles.cardFact}>
                     <dt>Источник</dt>
                     <dd>{APPOINTMENT_SOURCE_LABEL[item.source]}</dd>

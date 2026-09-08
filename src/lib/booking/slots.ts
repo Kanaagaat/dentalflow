@@ -1,5 +1,11 @@
 import { dentalRepository } from "@/lib/data/repository";
-import type { AvailableSlot } from "@/lib/domain-types";
+import {
+  staffDayRule,
+  staffForService,
+  staffLabel,
+  staffProvidesService,
+} from "@/lib/staff/roster";
+import type { AvailableSlot, StaffMember } from "@/lib/domain-types";
 
 function dateKey(date: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -58,21 +64,60 @@ function overlaps(start: Date, end: Date, existingStart: string, existingEnd: st
   return start.getTime() < new Date(existingEnd).getTime() && end.getTime() > new Date(existingStart).getTime();
 }
 
+/**
+ * Свободное время клиники.
+ *
+ * Когда в клинике заведены сотрудники, время считается по каждому врачу
+ * отдельно: у терапевта и ортодонта свои часы и свой календарь, и занятое время
+ * одного не закрывает приём у другого. Пока сотрудников нет, работает прежнее
+ * правило — одно расписание и один поток записей на всю клинику.
+ *
+ * @param options.serviceId ограничить врачами, которые оказывают эту услугу.
+ * @param options.staffId   искать время только у конкретного врача.
+ */
+export interface SlotSearchOptions {
+  serviceId?: string | null;
+  staffId?: string | null;
+}
+
 export async function listAvailableSlots(
   clinicId: string,
   durationMinutes = 60,
   limit = 5,
   fromDate?: string,
+  options: SlotSearchOptions = {},
 ): Promise<AvailableSlot[]> {
-  // Один параллельный заход в базу вместо четырёх последовательных: подбор слотов
+  // Один параллельный заход в базу вместо пяти последовательных: подбор слотов
   // стоит на пути ответа пациенту, и лишние round-trip'ы здесь видны как задержка.
-  const [clinic, rules, allAppointments, exceptions] = await Promise.all([
+  const [clinic, rules, allAppointments, exceptions, allStaff] = await Promise.all([
     dentalRepository.getClinic(clinicId),
     dentalRepository.listAvailability(clinicId),
     dentalRepository.listAppointments(clinicId),
     dentalRepository.listAvailabilityExceptions(clinicId),
+    dentalRepository.listStaff(clinicId),
   ]);
   const appointments = allAppointments.filter((item) => item.status === "confirmed");
+
+  const activeStaff = allStaff.filter((item) => item.isActive);
+  let providers: Array<StaffMember | null>;
+  if (options.staffId) {
+    const requested = activeStaff.find((item) => item.id === options.staffId);
+    // Врача нет, он не работает или не ведёт эту услугу — свободного времени у
+    // него нет. Молча подставлять другого нельзя: пациент спрашивал про
+    // конкретного, и запись ушла бы не к тому.
+    if (!requested) return [];
+    if (options.serviceId && !staffProvidesService(requested, options.serviceId)) {
+      return [];
+    }
+    providers = [requested];
+  } else if (options.serviceId) {
+    const qualified = staffForService(activeStaff, options.serviceId);
+    providers = qualified.length > 0 ? qualified : activeStaff.length > 0 ? [] : [null];
+  } else {
+    providers = activeStaff.length > 0 ? activeStaff : [null];
+  }
+  if (providers.length === 0) return [];
+
   const slots: AvailableSlot[] = [];
   const now = new Date();
   const cursor = fromDate ? zonedDate(fromDate, "00:00", clinic.timezone) : now;
@@ -89,69 +134,114 @@ export async function listAvailableSlots(
     if (dayExceptions.some((item) => item.type === "vacation" || item.type === "day_off")) {
       continue;
     }
-    const rule = rules.find((item) => item.dayOfWeek === weekday && item.enabled);
-    const periods: Array<{ start: number; end: number; respectsBreak: boolean }> = [];
-    if (rule) {
-      periods.push({
-        start: minutes(rule.startTime),
-        end: minutes(rule.endTime),
-        respectsBreak: true,
-      });
-    }
-    for (const exception of dayExceptions) {
-      if (exception.type === "extra_hours" && exception.startTime && exception.endTime) {
+
+    // Слоты дня собираются по всем врачам и только потом сортируются: иначе
+    // пациент получил бы пять вариантов первого врача вместо ближайших пяти
+    // по времени.
+    const dayCandidates: AvailableSlot[] = [];
+
+    for (const provider of providers) {
+      const rule = staffDayRule(provider, rules, weekday);
+      const periods: Array<{ start: number; end: number; respectsBreak: boolean }> = [];
+      if (rule?.enabled) {
         periods.push({
-          start: minutes(exception.startTime),
-          end: minutes(exception.endTime),
-          respectsBreak: false,
+          start: minutes(rule.startTime),
+          end: minutes(rule.endTime),
+          respectsBreak: true,
         });
+      }
+      for (const exception of dayExceptions) {
+        if (exception.type === "extra_hours" && exception.startTime && exception.endTime) {
+          periods.push({
+            start: minutes(exception.startTime),
+            end: minutes(exception.endTime),
+            respectsBreak: false,
+          });
+        }
+      }
+      if (periods.length === 0) continue;
+
+      const breakStart = rule?.breakStart ? minutes(rule.breakStart) : null;
+      const breakEnd = rule?.breakEnd ? minutes(rule.breakEnd) : null;
+      const slotStep = rule?.slotMinutes ?? 30;
+      // Запись без врача занимает всю клинику: так выглядят записи, созданные
+      // до появления сотрудников, и их время предлагать заново нельзя. Когда
+      // врачей нет вовсе, занято всё занятое — включая записи к сотруднику,
+      // которого только что выключили: его приём никуда не делся.
+      const busy = provider
+        ? appointments.filter((item) => !item.staffId || item.staffId === provider.id)
+        : appointments;
+
+      for (const period of periods) {
+        for (let value = period.start; value + durationMinutes <= period.end; value += slotStep) {
+          const slotEnd = value + durationMinutes;
+          if (
+            period.respectsBreak &&
+            breakStart !== null &&
+            breakEnd !== null &&
+            value < breakEnd &&
+            slotEnd > breakStart
+          ) {
+            continue;
+          }
+          const start = zonedDate(key, toTime(value), clinic.timezone);
+          const end = zonedDate(key, toTime(slotEnd), clinic.timezone);
+          const blockedByException = dayExceptions.some((item) => {
+            if (item.type !== "time_block" || !item.startTime || !item.endTime) return false;
+            return value < minutes(item.endTime) && slotEnd > minutes(item.startTime);
+          });
+          if (blockedByException) continue;
+          if (start.getTime() <= now.getTime() + 30 * 60_000) continue;
+          if (busy.some((item) => overlaps(start, end, item.startsAt, item.endsAt))) continue;
+
+          dayCandidates.push({
+            startsAt: start.toISOString(),
+            endsAt: end.toISOString(),
+            label: new Intl.DateTimeFormat("ru-RU", {
+              timeZone: clinic.timezone,
+              weekday: "short",
+              day: "numeric",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            }).format(start),
+            staffId: provider?.id ?? null,
+            staffName: provider ? staffLabel(provider) : undefined,
+          });
+        }
       }
     }
-    if (periods.length === 0) continue;
 
-    const breakStart = rule?.breakStart ? minutes(rule.breakStart) : null;
-    const breakEnd = rule?.breakEnd ? minutes(rule.breakEnd) : null;
-    const slotStep = rule?.slotMinutes ?? 30;
+    const sorted = dayCandidates.toSorted((left, right) =>
+      left.startsAt.localeCompare(right.startsAt),
+    );
 
-    for (const period of periods) {
-      for (let value = period.start; value + durationMinutes <= period.end; value += slotStep) {
-        const slotEnd = value + durationMinutes;
-        if (
-          period.respectsBreak &&
-          breakStart !== null &&
-          breakEnd !== null &&
-          value < breakEnd &&
-          slotEnd > breakStart
-        ) {
-          continue;
-        }
-        const start = zonedDate(key, toTime(value), clinic.timezone);
-        const end = zonedDate(key, toTime(slotEnd), clinic.timezone);
-        const blockedByException = dayExceptions.some((item) => {
-          if (item.type !== "time_block" || !item.startTime || !item.endTime) return false;
-          return value < minutes(item.endTime) && slotEnd > minutes(item.startTime);
-        });
-        if (blockedByException) continue;
-        if (start.getTime() <= now.getTime() + 30 * 60_000) continue;
-        if (appointments.some((item) => overlaps(start, end, item.startsAt, item.endsAt))) continue;
-        if (slots.some((item) => item.startsAt === start.toISOString())) continue;
-
-        slots.push({
-          startsAt: start.toISOString(),
-          endsAt: end.toISOString(),
-          label: new Intl.DateTimeFormat("ru-RU", {
-            timeZone: clinic.timezone,
-            weekday: "short",
-            day: "numeric",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit",
-          }).format(start),
-        });
-        if (slots.length >= limit) break;
-      }
+    // Сначала — по одному ближайшему времени у каждого врача, которого ещё не
+    // предлагали. Без этого пять вариантов подряд доставались бы первому по
+    // алфавиту, и пациент даже не узнавал бы, что в клинике есть второй врач.
+    const shown = new Set(slots.map((item) => item.staffId ?? ""));
+    for (const candidate of sorted) {
       if (slots.length >= limit) break;
+      const key = candidate.staffId ?? "";
+      if (shown.has(key)) continue;
+      // Одно время дважды — с разными врачами — не предлагаем: ответ «запишите
+      // на 11:00» стал бы неоднозначным, и выбор врача сделал бы код за
+      // пациента. Второму врачу достаётся его следующее свободное время.
+      if (slots.some((item) => item.startsAt === candidate.startsAt)) continue;
+      slots.push(candidate);
+      shown.add(key);
+    }
+
+    // Затем добираем ближайшее время. Одно и то же время у двух врачей —
+    // один вариант: пациенту нужен выбор времени, а не перечисление кабинетов.
+    for (const candidate of sorted) {
+      if (slots.length >= limit) break;
+      if (slots.some((item) => item.startsAt === candidate.startsAt)) continue;
+      slots.push(candidate);
     }
   }
-  return slots;
+
+  // Порядок всегда хронологический: первый проход мог поставить более позднее
+  // время второго врача раньше, а пациент читает список как «ближайшее сверху».
+  return slots.toSorted((left, right) => left.startsAt.localeCompare(right.startsAt));
 }

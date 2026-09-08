@@ -21,6 +21,17 @@ create table if not exists clinics (
 
 -- Авторизация админки. Пароль хранится только как scrypt-хеш вместе с солью,
 -- сессия — как SHA-256 от токена: утечка таблицы не даёт войти в чужую клинику.
+-- Общий прайс или свой у каждого врача. Колонка добавляется отдельно, чтобы
+-- миграция на работающей базе не пересоздавала таблицу клиник.
+alter table clinics add column if not exists pricing_mode text not null default 'shared';
+do $$
+begin
+  alter table clinics add constraint clinics_pricing_mode_check
+    check (pricing_mode in ('shared', 'per_staff'));
+exception
+  when duplicate_object then null;
+end $$;
+
 create table if not exists admin_users (
   id            text primary key,
   clinic_id     text not null references clinics(id) on delete cascade,
@@ -58,6 +69,49 @@ create table if not exists services (
   updated_at       timestamptz not null default now()
 );
 create index if not exists services_clinic_idx on services (clinic_id);
+
+-- Сотрудники клиники. У врача может быть своё расписание, свой набор услуг и
+-- своя цена — поэтому услуги и рабочие часы лежат в отдельных таблицах, а не
+-- в json-колонке: по ним ищет подбор слотов.
+create table if not exists staff (
+  id            text primary key,
+  clinic_id     text not null references clinics(id) on delete cascade,
+  first_name    text not null,
+  last_name     text not null default '',
+  specialty     text not null default '',
+  is_active     boolean not null default true,
+  schedule_mode text not null default 'clinic' check (schedule_mode in ('clinic', 'custom')),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists staff_clinic_idx on staff (clinic_id);
+
+-- Строка здесь означает «сотрудник оказывает эту услугу». Пустой price_type —
+-- оказывает по общей цене клиники; отсутствие строки — не оказывает вовсе.
+create table if not exists staff_services (
+  staff_id         text not null references staff(id) on delete cascade,
+  service_id       text not null references services(id) on delete cascade,
+  price_type       text check (price_type in ('fixed', 'range', 'after_exam')),
+  price_from       integer,
+  price_to         integer,
+  duration_minutes integer check (duration_minutes between 15 and 240),
+  primary key (staff_id, service_id)
+);
+create index if not exists staff_services_service_idx on staff_services (service_id);
+
+create table if not exists staff_availability_rules (
+  staff_id     text not null references staff(id) on delete cascade,
+  -- JavaScript-нумерация: 0 — воскресенье, 6 — суббота.
+  day_of_week  smallint not null check (day_of_week between 0 and 6),
+  enabled      boolean not null default true,
+  start_time   time not null,
+  end_time     time not null,
+  break_start  time,
+  break_end    time,
+  slot_minutes integer not null default 30 check (slot_minutes between 15 and 240),
+  primary key (staff_id, day_of_week),
+  check (start_time < end_time)
+);
 
 create table if not exists availability_rules (
   id           text primary key,
@@ -109,14 +163,36 @@ create table if not exists appointments (
 );
 create index if not exists appointments_clinic_starts_idx on appointments (clinic_id, starts_at);
 
+alter table appointments add column if not exists staff_id text;
+do $$
+begin
+  alter table appointments add constraint appointments_staff_fk
+    foreign key (staff_id) references staff(id) on delete set null;
+exception
+  when duplicate_object then null;
+end $$;
+create index if not exists appointments_staff_starts_idx
+  on appointments (clinic_id, staff_id, starts_at);
+
 -- Двойная запись на одно время должна быть невозможна на уровне базы, а не только
 -- в проверке приложения: вебхук WhatsApp и админка пишут параллельно из разных
 -- инстансов, и проверка "сначала select, потом insert" между ними не держит.
+--
+-- Пересечение считается в пределах одного врача: в клинике с двумя креслами
+-- терапевт и ортодонт принимают в одно время, и общее на клинику ограничение
+-- отказывало бы во второй записи. Пока сотрудников нет, staff_id пустой у всех
+-- записей, и ограничение работает ровно как прежнее — одна запись на время.
+--
+-- Блок выполняется целиком или никак: если новое ограничение уже стоит, add
+-- падает на duplicate_object, и откат подтранзакции возвращает выполненный
+-- выше drop. Поэтому повторная миграция не оставляет таблицу без защиты.
 do $$
 begin
-  alter table appointments add constraint no_overlapping_confirmed_appointments
+  alter table appointments drop constraint if exists no_overlapping_confirmed_appointments;
+  alter table appointments add constraint no_overlapping_confirmed_staff_appointments
     exclude using gist (
       clinic_id with =,
+      (coalesce(staff_id, '')) with =,
       tstzrange(starts_at, ends_at, '[)') with &&
     ) where (status = 'confirmed');
 exception

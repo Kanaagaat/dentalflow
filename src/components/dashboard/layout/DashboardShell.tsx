@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
   Bot,
+  Building2,
   CalendarDays,
   LayoutDashboard,
   ListChecks,
@@ -30,6 +31,13 @@ const NAV_ITEMS = [
     label: "Расписание",
     shortLabel: "Время",
     icon: CalendarDays,
+    exact: false,
+  },
+  {
+    href: "/dashboard/clinic",
+    label: "Клиника",
+    shortLabel: "Клиника",
+    icon: Building2,
     exact: false,
   },
   {

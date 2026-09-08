@@ -18,6 +18,9 @@ import type {
   DentalService,
   Message,
   ServiceReferral,
+  StaffAvailabilityRule,
+  StaffMember,
+  StaffServiceRate,
 } from "@/lib/domain-types";
 import type {
   DentalRepository,
@@ -49,6 +52,38 @@ interface ClinicRow {
   currency: string;
   phone: string;
   address: string;
+  pricing_mode: Clinic["pricingMode"];
+}
+
+interface StaffRow {
+  id: string;
+  clinic_id: string;
+  first_name: string;
+  last_name: string;
+  specialty: string;
+  is_active: boolean;
+  schedule_mode: StaffMember["scheduleMode"];
+  created_at: Date;
+}
+
+interface StaffServiceRow {
+  staff_id: string;
+  service_id: string;
+  price_type: StaffServiceRate["priceType"];
+  price_from: number | null;
+  price_to: number | null;
+  duration_minutes: number | null;
+}
+
+interface StaffAvailabilityRow {
+  staff_id: string;
+  day_of_week: number;
+  enabled: boolean;
+  start_time: string;
+  end_time: string;
+  break_start: string | null;
+  break_end: string | null;
+  slot_minutes: number;
 }
 
 interface ServiceRow {
@@ -99,6 +134,7 @@ interface AppointmentRow {
   ends_at: Date;
   status: Appointment["status"];
   source: Appointment["source"];
+  staff_id: string | null;
   notes: string | null;
   reminder_sent_at: Date | null;
   created_at: Date;
@@ -150,6 +186,48 @@ function toClinic(row: ClinicRow): Clinic {
     currency: row.currency as Clinic["currency"],
     phone: row.phone,
     address: row.address,
+    pricingMode: row.pricing_mode,
+  };
+}
+
+function toStaffRate(row: StaffServiceRow): StaffServiceRate {
+  return {
+    serviceId: row.service_id,
+    priceType: row.price_type,
+    priceFrom: row.price_from,
+    priceTo: row.price_to,
+    durationMinutes: row.duration_minutes,
+  };
+}
+
+function toStaffRule(row: StaffAvailabilityRow): StaffAvailabilityRule {
+  return {
+    dayOfWeek: row.day_of_week,
+    enabled: row.enabled,
+    startTime: hhmm(row.start_time) ?? "09:00",
+    endTime: hhmm(row.end_time) ?? "18:00",
+    breakStart: hhmm(row.break_start),
+    breakEnd: hhmm(row.break_end),
+    slotMinutes: row.slot_minutes,
+  };
+}
+
+function toStaff(
+  row: StaffRow,
+  services: StaffServiceRate[],
+  schedule: StaffAvailabilityRule[],
+): StaffMember {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    specialty: row.specialty,
+    isActive: row.is_active,
+    scheduleMode: row.schedule_mode,
+    schedule,
+    services,
+    createdAt: iso(row.created_at),
   };
 }
 
@@ -208,6 +286,7 @@ function toAppointment(row: AppointmentRow): Appointment {
     endsAt: iso(row.ends_at),
     status: row.status,
     source: row.source,
+    staffId: row.staff_id,
     notes: row.notes,
     reminderSentAt: isoOrNull(row.reminder_sent_at),
     createdAt: iso(row.created_at),
@@ -273,6 +352,16 @@ const EXCEPTION_COLUMNS = `id, clinic_id, type,
   start_date::text as start_date, end_date::text as end_date,
   start_time::text as start_time, end_time::text as end_time, reason`;
 
+const APPOINTMENT_COLUMNS = `id, clinic_id, service_id, patient_name, patient_phone,
+  starts_at, ends_at, status, source, staff_id, notes, reminder_sent_at, created_at`;
+
+const STAFF_COLUMNS = `id, clinic_id, first_name, last_name, specialty, is_active,
+  schedule_mode, created_at`;
+
+const STAFF_AVAILABILITY_COLUMNS = `staff_id, day_of_week, enabled,
+  start_time::text as start_time, end_time::text as end_time,
+  break_start::text as break_start, break_end::text as break_end, slot_minutes`;
+
 const CONVERSATION_COLUMNS = `id, clinic_id, patient_name, phone_masked, status,
   intent, unread_count, handoff_reason, booking_draft, last_message_at`;
 
@@ -285,7 +374,8 @@ const EXCLUSION_VIOLATION = "23P01";
 export class PostgresDentalRepository implements DentalRepository {
   async getClinic(clinicId: string): Promise<Clinic> {
     const row = await queryOne<ClinicRow>(
-      `select id, name, timezone, currency, phone, address from clinics where id = $1`,
+      `select id, name, timezone, currency, phone, address, pricing_mode
+         from clinics where id = $1`,
       [clinicId],
     );
     if (!row) throw new Error("Клиника не найдена");
@@ -296,10 +386,19 @@ export class PostgresDentalRepository implements DentalRepository {
     const current = await this.getClinic(clinicId);
     const next = { ...current, ...patch, id: clinicId };
     const row = await queryOne<ClinicRow>(
-      `update clinics set name = $2, timezone = $3, currency = $4, phone = $5, address = $6
+      `update clinics set name = $2, timezone = $3, currency = $4, phone = $5,
+              address = $6, pricing_mode = $7
         where id = $1
-        returning id, name, timezone, currency, phone, address`,
-      [clinicId, next.name, next.timezone, next.currency, next.phone, next.address],
+        returning id, name, timezone, currency, phone, address, pricing_mode`,
+      [
+        clinicId,
+        next.name,
+        next.timezone,
+        next.currency,
+        next.phone,
+        next.address,
+        next.pricingMode,
+      ],
     );
     if (!row) throw new Error("Клиника не найдена");
     return toClinic(row);
@@ -370,6 +469,147 @@ export class PostgresDentalRepository implements DentalRepository {
     );
     if (!row) throw new Error("Услуга принадлежит другой клинике");
     return toService(row);
+  }
+
+  /**
+   * Сотрудники вместе с услугами и расписанием.
+   *
+   * Три запроса на весь список, а не по два на каждого врача: страница настроек
+   * и подбор слотов читают сотрудников целиком, и запрос внутри цикла превратил
+   * бы клинику из десяти врачей в двадцать один поход в базу.
+   */
+  async listStaff(clinicId: string): Promise<StaffMember[]> {
+    const rows = await query<StaffRow>(
+      `select ${STAFF_COLUMNS} from staff
+        where clinic_id = $1 order by last_name, first_name`,
+      [clinicId],
+    );
+    if (rows.length === 0) return [];
+
+    const ids = rows.map((row) => row.id);
+    const [rateRows, ruleRows] = await Promise.all([
+      query<StaffServiceRow>(
+        `select staff_id, service_id, price_type, price_from, price_to, duration_minutes
+           from staff_services where staff_id = any($1::text[])`,
+        [ids],
+      ),
+      query<StaffAvailabilityRow>(
+        `select ${STAFF_AVAILABILITY_COLUMNS} from staff_availability_rules
+          where staff_id = any($1::text[]) order by day_of_week`,
+        [ids],
+      ),
+    ]);
+
+    const rates = new Map<string, StaffServiceRate[]>();
+    for (const row of rateRows) {
+      const list = rates.get(row.staff_id) ?? [];
+      list.push(toStaffRate(row));
+      rates.set(row.staff_id, list);
+    }
+    const rules = new Map<string, StaffAvailabilityRule[]>();
+    for (const row of ruleRows) {
+      const list = rules.get(row.staff_id) ?? [];
+      list.push(toStaffRule(row));
+      rules.set(row.staff_id, list);
+    }
+
+    return rows.map((row) =>
+      toStaff(row, rates.get(row.id) ?? [], rules.get(row.id) ?? []),
+    );
+  }
+
+  async getStaff(clinicId: string, staffId: string): Promise<StaffMember | null> {
+    return (
+      (await this.listStaff(clinicId)).find((item) => item.id === staffId) ?? null
+    );
+  }
+
+  async upsertStaff(clinicId: string, staff: StaffMember): Promise<StaffMember> {
+    await transaction(async (client) => {
+      const saved = await client.query<{ id: string }>(
+        `insert into staff (id, clinic_id, first_name, last_name, specialty,
+                            is_active, schedule_mode)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (id) do update set
+           first_name = excluded.first_name,
+           last_name = excluded.last_name,
+           specialty = excluded.specialty,
+           is_active = excluded.is_active,
+           schedule_mode = excluded.schedule_mode,
+           updated_at = now()
+         where staff.clinic_id = $2
+         returning id`,
+        [
+          staff.id,
+          clinicId,
+          staff.firstName,
+          staff.lastName,
+          staff.specialty,
+          staff.isActive,
+          staff.scheduleMode,
+        ],
+      );
+      if (saved.rowCount === 0) {
+        throw new Error("Сотрудник принадлежит другой клинике");
+      }
+
+      // Услуги и расписание заменяются целиком: снятая галочка услуги должна
+      // исчезнуть, а слияние оставило бы её в базе навсегда.
+      await client.query(`delete from staff_services where staff_id = $1`, [staff.id]);
+      for (const rate of staff.services) {
+        await client.query(
+          `insert into staff_services (staff_id, service_id, price_type, price_from,
+                                       price_to, duration_minutes)
+           select $1, $2, $3, $4, $5, $6
+            where exists (select 1 from services where id = $2 and clinic_id = $7)`,
+          [
+            staff.id,
+            rate.serviceId,
+            rate.priceType,
+            rate.priceFrom,
+            rate.priceTo,
+            rate.durationMinutes,
+            clinicId,
+          ],
+        );
+      }
+
+      await client.query(`delete from staff_availability_rules where staff_id = $1`, [
+        staff.id,
+      ]);
+      for (const rule of staff.schedule) {
+        await client.query(
+          `insert into staff_availability_rules (staff_id, day_of_week, enabled,
+                                                 start_time, end_time, break_start,
+                                                 break_end, slot_minutes)
+           values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [
+            staff.id,
+            rule.dayOfWeek,
+            rule.enabled,
+            rule.startTime,
+            rule.endTime,
+            rule.breakStart,
+            rule.breakEnd,
+            rule.slotMinutes,
+          ],
+        );
+      }
+    });
+
+    const saved = await this.getStaff(clinicId, staff.id);
+    if (!saved) throw new Error("Не удалось сохранить сотрудника");
+    return saved;
+  }
+
+  async deleteStaff(clinicId: string, staffId: string): Promise<boolean> {
+    // Записи на приём переживают удаление сотрудника: `on delete set null` у
+    // внешнего ключа оставляет их в календаре — пациент о них уже знает.
+    const rows = await query<{ id: string }>(
+      `delete from staff where clinic_id = $1 and id = $2 returning id`,
+      [clinicId, staffId],
+    );
+    return rows.length > 0;
   }
 
   async listAvailability(clinicId: string): Promise<AvailabilityRule[]> {
@@ -498,8 +738,7 @@ export class PostgresDentalRepository implements DentalRepository {
 
   async listAppointments(clinicId: string): Promise<Appointment[]> {
     const rows = await query<AppointmentRow>(
-      `select id, clinic_id, service_id, patient_name, patient_phone, starts_at,
-              ends_at, status, source, notes, reminder_sent_at, created_at
+      `select ${APPOINTMENT_COLUMNS}
          from appointments where clinic_id = $1 order by starts_at`,
       [clinicId],
     );
@@ -514,10 +753,9 @@ export class PostgresDentalRepository implements DentalRepository {
       const row = await queryOne<AppointmentRow>(
         `insert into appointments (id, clinic_id, service_id, patient_name,
                                    patient_phone, starts_at, ends_at, status, source,
-                                   notes, reminder_sent_at)
-         values ($1, $2, $3, $4, $5, $6, $7, 'confirmed', $8, $9, $10)
-         returning id, clinic_id, service_id, patient_name, patient_phone, starts_at,
-                   ends_at, status, source, notes, reminder_sent_at, created_at`,
+                                   staff_id, notes, reminder_sent_at)
+         values ($1, $2, $3, $4, $5, $6, $7, 'confirmed', $8, $9, $10, $11)
+         returning ${APPOINTMENT_COLUMNS}`,
         [
           randomUUID(),
           clinicId,
@@ -527,6 +765,7 @@ export class PostgresDentalRepository implements DentalRepository {
           input.startsAt,
           input.endsAt,
           input.source,
+          input.staffId ?? null,
           input.notes ?? null,
           input.reminderSentAt ?? null,
         ],
@@ -563,8 +802,7 @@ export class PostgresDentalRepository implements DentalRepository {
           set notes = case when $4 then $3 else notes end,
               status = case when $6 then $5 else status end
         where clinic_id = $1 and id = $2
-        returning id, clinic_id, service_id, patient_name, patient_phone, starts_at,
-                  ends_at, status, source, notes, reminder_sent_at, created_at`,
+        returning ${APPOINTMENT_COLUMNS}`,
       [
         clinicId,
         appointmentId,
@@ -586,8 +824,7 @@ export class PostgresDentalRepository implements DentalRepository {
     const row = await queryOne<AppointmentRow>(
       `update appointments set reminder_sent_at = $3
         where clinic_id = $1 and id = $2
-        returning id, clinic_id, service_id, patient_name, patient_phone, starts_at,
-                  ends_at, status, source, notes, reminder_sent_at, created_at`,
+        returning ${APPOINTMENT_COLUMNS}`,
       [clinicId, appointmentId, sentAt],
     );
     if (!row) throw new Error("Запись не найдена");
@@ -930,14 +1167,15 @@ export class PostgresDentalRepository implements DentalRepository {
       await client.query(`select pg_advisory_xact_lock(hashtext($1))`, [clinicId]);
 
       await client.query(
-        `insert into clinics (id, name, timezone, currency, phone, address)
-         values ($1, $2, $3, $4, $5, $6)
+        `insert into clinics (id, name, timezone, currency, phone, address, pricing_mode)
+         values ($1, $2, $3, $4, $5, $6, $7)
          on conflict (id) do update set
            name = excluded.name,
            timezone = excluded.timezone,
            currency = excluded.currency,
            phone = excluded.phone,
-           address = excluded.address`,
+           address = excluded.address,
+           pricing_mode = excluded.pricing_mode`,
         [
           clinicId,
           clinic.name,
@@ -945,6 +1183,9 @@ export class PostgresDentalRepository implements DentalRepository {
           clinic.currency,
           clinic.phone,
           clinic.address,
+          // Режим ценообразования копируется вместе с клиникой: без него
+          // проверка агента называла бы общие цены там, где у врачей свои.
+          clinic.pricingMode,
         ],
       );
 
@@ -978,6 +1219,9 @@ export class PostgresDentalRepository implements DentalRepository {
 
       // Справочные данные всегда перезаписываются копией из рабочей клиники,
       // поэтому удалённая там услуга не остаётся жить в проверке.
+      // Сотрудники удаляются перед услугами: их услуги и расписание уходят
+      // каскадом, а записи на приём остаются с пустым staff_id.
+      await client.query(`delete from staff where clinic_id = $1`, [clinicId]);
       await client.query(`delete from services where clinic_id = $1`, [clinicId]);
       await client.query(`delete from availability_rules where clinic_id = $1`, [
         clinicId,
@@ -995,20 +1239,29 @@ export class PostgresDentalRepository implements DentalRepository {
   }
 
   async getDashboard(clinicId: string): Promise<DashboardSummary> {
-    const [clinic, conversations, appointments, services, availability, settings] =
-      await Promise.all([
-        this.getClinic(clinicId),
-        this.listConversations(clinicId),
-        this.listAppointments(clinicId),
-        this.listServices(clinicId),
-        this.listAvailability(clinicId),
-        this.getAgentSettings(clinicId),
-      ]);
+    const [
+      clinic,
+      conversations,
+      appointments,
+      services,
+      staff,
+      availability,
+      settings,
+    ] = await Promise.all([
+      this.getClinic(clinicId),
+      this.listConversations(clinicId),
+      this.listAppointments(clinicId),
+      this.listServices(clinicId),
+      this.listStaff(clinicId),
+      this.listAvailability(clinicId),
+      this.getAgentSettings(clinicId),
+    ]);
     return buildDashboard(
       clinic,
       conversations,
       appointments,
       services,
+      staff,
       availability,
       settings,
     );
@@ -1022,10 +1275,18 @@ export class PostgresDentalRepository implements DentalRepository {
 export async function bootstrapClinic(clinicId: string): Promise<void> {
   const clinic = defaultClinic();
   await query(
-    `insert into clinics (id, name, timezone, currency, phone, address)
-     values ($1, $2, $3, $4, $5, $6)
+    `insert into clinics (id, name, timezone, currency, phone, address, pricing_mode)
+     values ($1, $2, $3, $4, $5, $6, $7)
      on conflict (id) do nothing`,
-    [clinicId, clinic.name, clinic.timezone, clinic.currency, clinic.phone, clinic.address],
+    [
+      clinicId,
+      clinic.name,
+      clinic.timezone,
+      clinic.currency,
+      clinic.phone,
+      clinic.address,
+      clinic.pricingMode,
+    ],
   );
 
   const settings = defaultAgentSettings();

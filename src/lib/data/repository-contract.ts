@@ -10,6 +10,7 @@ import type {
   DentalService,
   Message,
   MessageDeliveryStatus,
+  StaffMember,
 } from "@/lib/domain-types";
 
 export type NewAppointment = Omit<
@@ -58,6 +59,18 @@ export interface DentalRepository {
     patch: Partial<DentalService>,
   ): Promise<DentalService>;
   upsertService(clinicId: string, service: DentalService): Promise<DentalService>;
+
+  /**
+   * Сотрудники клиники вместе с их услугами и рабочими часами.
+   *
+   * Одним методом, а не тремя: расписание и услуги врача нужны везде, где нужен
+   * сам врач — в админке, в подборе слотов и в ответе агента о ценах.
+   */
+  listStaff(clinicId: string): Promise<StaffMember[]>;
+  getStaff(clinicId: string, staffId: string): Promise<StaffMember | null>;
+  /** Сохраняет сотрудника целиком: услуги и расписание заменяются, а не дополняются. */
+  upsertStaff(clinicId: string, staff: StaffMember): Promise<StaffMember>;
+  deleteStaff(clinicId: string, staffId: string): Promise<boolean>;
 
   listAvailability(clinicId: string): Promise<AvailabilityRule[]>;
   updateAvailability(

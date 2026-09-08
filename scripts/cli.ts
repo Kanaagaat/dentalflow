@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { resolve } from "node:path";
+import { Writable } from "node:stream";
 
 /**
  * Порядок как в Next.js: настоящее окружение важнее файлов, `.env.local`
@@ -76,21 +77,68 @@ export function parseArgs(argv: string[]): Map<string, string> {
 
 export interface Prompter {
   ask(question: string, fallback?: string): Promise<string>;
+  /** Ввод без эха: токен и PIN не должны оставаться на экране и в скроллбеке. */
+  askSecret(question: string): Promise<string>;
   confirm(question: string, fallback?: boolean): Promise<boolean>;
   close(): void;
 }
 
+/** Поток вывода readline, который можно временно заглушить на время ввода. */
+class MutableOutput extends Writable {
+  muted = false;
+
+  override _write(
+    chunk: Buffer | string,
+    encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ): void {
+    if (!this.muted) process.stdout.write(chunk, encoding);
+    callback();
+  }
+}
+
 export function createPrompter(): Prompter {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const output = new MutableOutput();
+  const rl = createInterface({
+    input: process.stdin,
+    output,
+    terminal: process.stdin.isTTY === true,
+  });
+
+  /**
+   * Ввод кончился — конвейер, закрытый терминал, Ctrl-D. Дальше спрашивать
+   * нечего: пустой ответ уводит вызывающий код в его же значение по умолчанию,
+   * а «readline was closed» посреди подключения номера ничего не объясняет.
+   */
+  async function question(prompt: string): Promise<string> {
+    try {
+      return await rl.question(prompt);
+    } catch {
+      return "";
+    }
+  }
+
   return {
-    async ask(question, fallback) {
+    async ask(question_, fallback) {
       const suffix = fallback ? color.dim(` [${fallback}]`) : "";
-      const answer = (await rl.question(`${question}${suffix}: `)).trim();
+      const answer = (await question(`${question_}${suffix}: `)).trim();
       return answer || fallback || "";
     },
-    async confirm(question, fallback = true) {
+    async askSecret(question_) {
+      // Приглашение readline печатает синхронно, поэтому глушить вывод можно
+      // сразу после вызова: приглашение уже на экране, а ввод — ещё нет.
+      const pending = question(`${question_}: `);
+      output.muted = true;
+      try {
+        return (await pending).trim();
+      } finally {
+        output.muted = false;
+        process.stdout.write("\n");
+      }
+    },
+    async confirm(question_, fallback = true) {
       const hint = fallback ? "Д/н" : "д/Н";
-      const answer = (await rl.question(`${question} ${color.dim(`(${hint})`)}: `))
+      const answer = (await question(`${question_} ${color.dim(`(${hint})`)}: `))
         .trim()
         .toLowerCase();
       if (!answer) return fallback;

@@ -2,6 +2,7 @@ import { listAvailableSlots } from "@/lib/booking/slots";
 import { foldKazakhText, formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import { dentalRepository } from "@/lib/data/repository";
+import { servicePriceVariants, slotLabelWithStaff } from "@/lib/staff/roster";
 import type { AgentReply, DentalService } from "@/lib/domain-types";
 
 const EMERGENCY_WORDS = [
@@ -112,6 +113,22 @@ export function getSafetyReason(message: string): string | null {
 export async function createSafeFallbackReply(clinicId: string, message: string): Promise<AgentReply> {
   const services = await dentalRepository.listServices(clinicId);
   const settings = await dentalRepository.getAgentSettings(clinicId);
+  const [fallbackClinic, staff] = await Promise.all([
+    dentalRepository.getClinic(clinicId),
+    dentalRepository.listStaff(clinicId),
+  ]);
+
+  /**
+   * Цена услуги словами. При общем прайсе — одна цифра; когда цена зависит от
+   * врача — перечисление по врачам: назвать одну означало бы назвать чужую.
+   */
+  const priceText = (service: DentalService): string => {
+    const variants = servicePriceVariants(service, staff, fallbackClinic.pricingMode);
+    if (variants.length === 0) return formatPrice(service, kazakh ? "kk" : "ru");
+    return variants
+      .map((variant) => `${variant.label} — ${formatPrice(variant.service, kazakh ? "kk" : "ru")}`)
+      .join("; ");
+  };
   const serviceVocabulary = services.flatMap((service) => [service.name, ...service.aliases]);
   const normalized = normalize(message, [...serviceVocabulary, ...UNKNOWN_DENTAL_TOPICS]);
   const kazakh = isKazakhMessage(message);
@@ -156,10 +173,17 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
       services.find((item) => item.id === "service_consultation" && item.isActive) ??
       services.find((item) => item.isActive);
     const duration = bookingService?.durationMinutes ?? 60;
-    const clinic = await dentalRepository.getClinic(clinicId);
-    const slots = (await listAvailableSlots(clinicId, duration, 5)).map((slot) => ({
+    const clinic = fallbackClinic;
+    const providers = staff.filter((item) => item.isActive).length;
+    const slots = (await listAvailableSlots(clinicId, duration, 5, undefined, {
+      serviceId: bookingService?.id ?? null,
+    })).map((slot) => ({
       ...slot,
-      label: formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+      label: slotLabelWithStaff(
+        formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+        slot.staffName,
+        providers,
+      ),
     }));
     return {
       text: slots.length
@@ -177,7 +201,7 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
   }
 
   if (service) {
-    const price = formatPrice(service, kazakh ? "kk" : "ru");
+    const price = priceText(service);
     const asksPrice = hasPriceIntent(message);
     return {
       text: kazakh
@@ -195,11 +219,21 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
 
   if (hasPriceIntent(message)) {
     const active = services.filter((item) => item.isActive);
+    // В прайс-листе цены базовые. Если они зависят от врача, об этом нужно
+    // сказать сразу: иначе пациент запомнит цифру, которой у его врача нет.
+    const dependsOnStaff = active.some(
+      (item) => servicePriceVariants(item, staff, fallbackClinic.pricingMode).length > 0,
+    );
+    const note = dependsOnStaff
+      ? kazakh
+        ? "\nБағалар дәрігерге байланысты өзгеше болуы мүмкін."
+        : "\nУ разных врачей цены могут отличаться."
+      : "";
     return {
       text: active.length
         ? kazakh
-          ? `Қазіргі бағалар:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}\n\nТолығырақ білу немесе уақыт таңдау үшін қызмет атауын жазыңыз.`
-          : `Актуальные цены:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}\n\nНапишите название услуги, если хотите узнать подробности или подобрать время.`
+          ? `Қазіргі бағалар:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}${note}\n\nТолығырақ білу немесе уақыт таңдау үшін қызмет атауын жазыңыз.`
+          : `Актуальные цены:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}${note}\n\nНапишите название услуги, если хотите узнать подробности или подобрать время.`
         : kazakh
           ? "Қазір бағалар тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
           : "Сейчас прайс-лист недоступен. Передаю вопрос администратору.",

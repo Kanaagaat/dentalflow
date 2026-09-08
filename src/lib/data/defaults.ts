@@ -23,6 +23,9 @@ export function defaultClinic(): Clinic {
     currency: "KZT",
     phone: "",
     address: "",
+    // Новая клиника начинает с общего прайса: пока сотрудников нет, цена у
+    // услуги одна, и спрашивать про режим ценообразования не о чем.
+    pricingMode: "shared",
   };
 }
 
@@ -70,6 +73,7 @@ export function defaultAgentSettings(): AgentSettings {
 export interface ClinicData {
   clinics: Clinic[];
   services: import("@/lib/domain-types").DentalService[];
+  staff: import("@/lib/domain-types").StaffMember[];
   availability: AvailabilityRule[];
   availabilityExceptions: import("@/lib/domain-types").AvailabilityException[];
   appointments: import("@/lib/domain-types").Appointment[];
@@ -85,6 +89,7 @@ export function emptyClinicData(): ClinicData {
   return {
     clinics: [defaultClinic()],
     services: [],
+    staff: [],
     availability: defaultAvailability(),
     availabilityExceptions: [],
     appointments: [],

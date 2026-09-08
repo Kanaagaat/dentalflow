@@ -21,6 +21,7 @@ import type {
   Clinic,
   Conversation,
   DentalService,
+  StaffMember,
 } from "@/lib/domain-types";
 import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
 
@@ -46,6 +47,7 @@ export function demoClinicData(): ClinicData {
     currency: "KZT",
     phone: "+7 700 000 00 00",
     address: "Адрес будет добавлен позже",
+    pricingMode: "shared",
   };
 
   const services: DentalService[] = [
@@ -282,9 +284,13 @@ export function demoClinicData(): ClinicData {
 
   const availabilityExceptions: AvailabilityException[] = [];
 
+  // Сотрудников в демо-клинике нет: базовые сценарии проверяют клинику без
+  // врачей — так работает свежая установка. Тесты про сотрудников заводят их
+  // сами, чтобы не менять ожидания остальных.
   return {
     clinics: [clinic],
     services,
+    staff: [],
     availability,
     availabilityExceptions,
     appointments,
@@ -293,6 +299,26 @@ export function demoClinicData(): ClinicData {
   };
 }
 
+
+/**
+ * Сотрудник для тестов. По умолчанию — терапевт, работающий по часам клиники
+ * и оказывающий все её услуги.
+ */
+export function demoStaff(patch: Partial<StaffMember> = {}): StaffMember {
+  return {
+    id: "staff_therapist",
+    clinicId: PRIMARY_CLINIC_ID,
+    firstName: "Иван",
+    lastName: "Петров",
+    specialty: "Терапевт",
+    isActive: true,
+    scheduleMode: "clinic",
+    schedule: [],
+    services: [],
+    createdAt: new Date().toISOString(),
+    ...patch,
+  };
+}
 
 /** Ставит демо-клинику в in-memory хранилище. Вызывается из `beforeEach`. */
 export function installDemoClinic(): ClinicData {

@@ -11,6 +11,69 @@ export interface Clinic {
   currency: "KZT";
   phone: string;
   address: string;
+  /**
+   * Общий прайс клиники или свой у каждого сотрудника.
+   *
+   * `shared` — цена услуги одна для всех врачей, переопределения сотрудников
+   * игнорируются (но не стираются: владелец может вернуть режим обратно).
+   * `per_staff` — цена берётся у врача, а прайс клиники остаётся значением по
+   * умолчанию для тех, у кого своей цены нет.
+   */
+  pricingMode: PricingMode;
+}
+
+export type PricingMode = "shared" | "per_staff";
+
+/**
+ * Цена и длительность услуги у конкретного сотрудника.
+ *
+ * Наличие записи означает «сотрудник оказывает эту услугу». `priceType === null`
+ * — оказывает по общей цене клиники: это не то же самое, что отсутствие записи,
+ * иначе нельзя было бы отличить «делает по прайсу клиники» от «не делает».
+ */
+export interface StaffServiceRate {
+  serviceId: string;
+  priceType: DentalService["priceType"] | null;
+  priceFrom: number | null;
+  priceTo: number | null;
+  /** null — длительность из каталога клиники. */
+  durationMinutes: number | null;
+}
+
+/** Рабочий день сотрудника. Ключ — пара «сотрудник + день недели». */
+export interface StaffAvailabilityRule {
+  /** JavaScript weekday: 0 is Sunday, 6 is Saturday. */
+  dayOfWeek: number;
+  enabled: boolean;
+  startTime: string;
+  endTime: string;
+  breakStart: string | null;
+  breakEnd: string | null;
+  slotMinutes: number;
+}
+
+/**
+ * Сотрудник клиники: врач со своим расписанием, услугами и ценами.
+ *
+ * Расписание и услуги лежат внутри объекта, а не отдаются отдельными методами:
+ * их читают вместе — и админка, и подбор слотов, — а сотрудников в клинике
+ * десятки, не тысячи.
+ */
+export interface StaffMember {
+  id: string;
+  clinicId: string;
+  firstName: string;
+  lastName: string;
+  /** Специальность: «Терапевт», «Ортодонт», «Гигиенист». */
+  specialty: string;
+  isActive: boolean;
+  /** `clinic` — работает по часам клиники, `custom` — по своим. */
+  scheduleMode: "clinic" | "custom";
+  /** Имеет значение только при `scheduleMode === "custom"`. */
+  schedule: StaffAvailabilityRule[];
+  /** Пустой список — сотрудник оказывает все услуги клиники по её ценам. */
+  services: StaffServiceRate[];
+  createdAt: string;
 }
 
 export interface ServiceReferral {
@@ -70,6 +133,8 @@ export interface Appointment {
   endsAt: string;
   status: "confirmed" | "pending" | "cancelled";
   source: "whatsapp" | "admin" | "simulator";
+  /** Врач, который принимает. null — сотрудники в клинике не заведены. */
+  staffId?: string | null;
   notes?: string | null;
   reminderSentAt?: string | null;
   createdAt: string;
@@ -136,6 +201,10 @@ export interface AvailableSlot {
   startsAt: string;
   endsAt: string;
   label: string;
+  /** Кто принимает в это время. null — клиника без заведённых сотрудников. */
+  staffId?: string | null;
+  /** «Иванов Иван, терапевт» — для подтверждения записи в переписке. */
+  staffName?: string;
 }
 
 export interface AgentReply {
@@ -158,6 +227,7 @@ export interface DashboardSummary {
     automationRate: number;
   };
   services: DentalService[];
+  staff: StaffMember[];
   availability: AvailabilityRule[];
   appointments: Appointment[];
   conversations: Conversation[];

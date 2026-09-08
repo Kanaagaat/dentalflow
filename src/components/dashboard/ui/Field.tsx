@@ -31,7 +31,13 @@ export function Field({
           {hint}
         </p>
       ) : null}
-      {children}
+      {/*
+        Обёртка нужна ради выравнивания: у поля с подсказкой подпись занимает
+        две строки, и без неё соседний инпут в той же строке формы вставал
+        выше. Обёртка прижимает сам инпут к низу ячейки, поэтому все поля
+        строки лежат на одной линии независимо от длины подписей.
+      */}
+      <div className={styles.controlSlot}>{children}</div>
       {error ? (
         <p className={styles.error} id={`${htmlFor}-error`} role="alert">
           {error}

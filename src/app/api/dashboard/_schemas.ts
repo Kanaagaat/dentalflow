@@ -29,25 +29,71 @@ export const serviceInputSchema = z.object({
   referral: serviceReferralSchema.nullable(),
 })
 
+const dayRuleSchema = z.object({
+  weekday: z.union([
+    z.literal(1),
+    z.literal(2),
+    z.literal(3),
+    z.literal(4),
+    z.literal(5),
+    z.literal(6),
+    z.literal(7),
+  ]),
+  isWorkingDay: z.boolean(),
+  intervals: z.array(timeRangeSchema),
+  breaks: z.array(timeRangeSchema),
+})
+
+/** Неделя целиком: экран всегда присылает все семь дней. */
+export const weekRulesSchema = z.array(dayRuleSchema).length(7)
+
 export const availabilityRulesSchema = z.object({
-  rules: z
-    .array(
-      z.object({
-        weekday: z.union([
-          z.literal(1),
-          z.literal(2),
-          z.literal(3),
-          z.literal(4),
-          z.literal(5),
-          z.literal(6),
-          z.literal(7),
-        ]),
-        isWorkingDay: z.boolean(),
-        intervals: z.array(timeRangeSchema),
-        breaks: z.array(timeRangeSchema),
-      })
-    )
-    .length(7),
+  rules: weekRulesSchema,
+})
+
+/**
+ * Часовой пояс проверяется через Intl, а не по списку: с неизвестной зоной
+ * подбор слотов падает при первом же обращении пациента, а сохранение до этого
+ * прошло бы успешно.
+ */
+const timezoneSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat("ru-RU", { timeZone: value })
+      return true
+    } catch {
+      return false
+    }
+  }, "Неизвестный часовой пояс")
+
+export const clinicProfileSchema = z.object({
+  name: z.string().min(1).max(200),
+  phone: z.string().max(60),
+  address: z.string().max(300),
+  timezone: timezoneSchema,
+  pricingMode: z.enum(["shared", "per_staff"]),
+})
+
+export const staffServiceRateSchema = z.object({
+  serviceId: z.string().min(1).max(200),
+  /** null — услуга оказывается по общей цене клиники. */
+  price: servicePriceSchema.nullable(),
+  // Верхняя граница совпадает с проверкой в базе: длиннее приём расписание
+  // всё равно не разложит на слоты.
+  durationMinutes: z.number().int().min(15).max(240).nullable(),
+})
+
+export const staffInputSchema = z.object({
+  firstName: z.string().min(1).max(100),
+  lastName: z.string().max(100),
+  specialty: z.string().max(100),
+  isActive: z.boolean(),
+  scheduleMode: z.enum(["clinic", "custom"]),
+  schedule: weekRulesSchema,
+  services: z.array(staffServiceRateSchema).max(300),
 })
 
 export const exceptionInputSchema = z.object({

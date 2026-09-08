@@ -26,6 +26,7 @@ interface AgentRuntimeStatus {
 interface SandboxSummary {
   services: number
   hasWorkingDays: boolean
+  staff: number
   clinicName: string
 }
 
