@@ -321,6 +321,43 @@
   font-size: 14px;
 }
 
+.delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.deliveryError {
+  flex: 1 1 100%;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.composer {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.composerLabel {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.composerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.composerHint {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
 @media (max-width: 1023px) {
   .hiddenOnMobile {
     display: none;

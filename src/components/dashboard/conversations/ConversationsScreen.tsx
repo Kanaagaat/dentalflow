@@ -1,30 +1,35 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
   ArrowLeft,
   Ban,
   Bot,
+  Check,
   ChevronRight,
   CircleCheck,
   CircleUser,
   Clock,
+  FileText,
   Hand,
   Inbox,
   MessagesSquare,
   Search,
+  Send,
   TriangleAlert,
 } from "lucide-react"
 import type {
   ConversationDetail,
+  ConversationReplyResult,
   ConversationStatus,
   ConversationSummary,
   Message,
+  MessageDeliveryStatus,
 } from "@/lib/types"
 import { PageHeader } from "../layout/PageHeader"
 import { Button } from "../ui/Button"
-import { TextInput } from "../ui/Field"
+import { TextArea, TextInput } from "../ui/Field"
 import { StatusBadge } from "../ui/StatusBadge"
 import { EmptyBlock, ErrorBlock, FormMessage, LoadingRows } from "../ui/States"
 import { useAsyncData, useDebouncedValue } from "../hooks/useAsyncData"
@@ -34,10 +39,18 @@ import {
   CONVERSATION_STATUS_LABEL,
   CONVERSATION_STATUS_TONE,
   HANDOFF_REASON_LABEL,
+  MESSAGE_DELIVERY_LABEL,
+  MESSAGE_DELIVERY_TONE,
   MESSAGE_SENDER_LABEL,
 } from "../labels"
 import { formatRelativeTime, formatTime, formatWaiting } from "../format"
 import styles from "./ConversationsScreen.module.css"
+
+const DELIVERY_ICON: Record<MessageDeliveryStatus, ReactNode> = {
+  sent: <Check size={13} aria-hidden="true" />,
+  failed: <TriangleAlert size={13} aria-hidden="true" />,
+  draft: <FileText size={13} aria-hidden="true" />,
+}
 
 const STATUS_ICON: Record<ConversationStatus, ReactNode> = {
   new: <Inbox size={14} aria-hidden="true" />,
@@ -85,6 +98,51 @@ export function ConversationsScreen() {
     router.push(`/dashboard/conversations${search ? `?${search}` : ""}`, {
       scroll: false,
     })
+  }
+
+  const [replyText, setReplyText] = useState("")
+  const [isSending, setIsSending] = useState(false)
+  const [replyError, setReplyError] = useState<string | null>(null)
+  const [replyNotice, setReplyNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    setReplyText("")
+    setReplyError(null)
+    setReplyNotice(null)
+  }, [selectedId])
+
+  /**
+   * Отправка пациенту: либо свой текст, либо черновик, который агент уже
+   * сохранил в диалоге. Результат доставки приходит вместе с диалогом, поэтому
+   * «не доставлено» видно и в переписке, и здесь.
+   */
+  async function sendReply(payload: { text: string } | { messageId: string }) {
+    if (!selectedId) return
+
+    setIsSending(true)
+    setReplyError(null)
+    setReplyNotice(null)
+    try {
+      const result = await apiSend<ConversationReplyResult>(
+        `/api/dashboard/conversations/${selectedId}/reply`,
+        "POST",
+        payload
+      )
+      detail.replace(result.conversation)
+      list.reload()
+      if ("text" in payload) setReplyText("")
+      if (result.delivery.status === "sent") {
+        setReplyNotice("Сообщение отправлено пациенту в WhatsApp.")
+      } else {
+        setReplyError(result.delivery.error ?? "Сообщение не доставлено.")
+      }
+    } catch (cause) {
+      setReplyError(
+        cause instanceof Error ? cause.message : "Не удалось отправить сообщение."
+      )
+    } finally {
+      setIsSending(false)
+    }
   }
 
   async function runAction(kind: "take" | "release") {
@@ -256,6 +314,13 @@ export function ConversationsScreen() {
               isActing={isActing}
               actionError={actionError}
               onBack={() => navigate({ id: null })}
+              replyText={replyText}
+              isSending={isSending}
+              replyError={replyError}
+              replyNotice={replyNotice}
+              onReplyTextChange={setReplyText}
+              onSendReply={() => sendReply({ text: replyText })}
+              onSendDraft={(messageId) => sendReply({ messageId })}
               onTake={() => runAction("take")}
               onRelease={() => runAction("release")}
             />
@@ -270,6 +335,13 @@ function ConversationThread({
   conversation,
   isActing,
   actionError,
+  replyText,
+  isSending,
+  replyError,
+  replyNotice,
+  onReplyTextChange,
+  onSendReply,
+  onSendDraft,
   onBack,
   onTake,
   onRelease,
@@ -277,11 +349,26 @@ function ConversationThread({
   conversation: ConversationDetail
   isActing: boolean
   actionError: string | null
+  replyText: string
+  isSending: boolean
+  replyError: string | null
+  replyNotice: string | null
+  onReplyTextChange: (value: string) => void
+  onSendReply: () => void
+  onSendDraft: (messageId: string) => void
   onBack: () => void
   onTake: () => void
   onRelease: () => void
 }) {
   const isHumanActive = conversation.status === "human_active"
+  const messagesRef = useRef<HTMLOListElement>(null)
+
+  // Лента переписки прокручивается внутри себя. Без этого свежий ответ и его
+  // статус доставки оказываются ниже видимой области.
+  useEffect(() => {
+    const list = messagesRef.current
+    if (list) list.scrollTop = list.scrollHeight
+  }, [conversation.id, conversation.messages.length])
 
   return (
     <div className={styles.thread}>
@@ -325,21 +412,59 @@ function ConversationThread({
         </div>
       ) : null}
 
-      <ol className={styles.messages}>
+      <ol className={styles.messages} ref={messagesRef}>
         {conversation.messages.map((message) => (
-          <MessageRow key={message.id} message={message} />
+          <MessageRow
+            key={message.id}
+            message={message}
+            isSending={isSending}
+            onSendDraft={onSendDraft}
+          />
         ))}
       </ol>
 
       <footer className={styles.threadFooter}>
         {actionError ? <FormMessage tone="danger">{actionError}</FormMessage> : null}
+        {replyError ? <FormMessage tone="danger">{replyError}</FormMessage> : null}
+        {replyNotice ? <FormMessage tone="success">{replyNotice}</FormMessage> : null}
+
+        <div className={styles.composer}>
+          <label className={styles.composerLabel} htmlFor="conversation-reply">
+            Ответ пациенту
+          </label>
+          <TextArea
+            id="conversation-reply"
+            rows={3}
+            placeholder="Напишите ответ — он уйдет пациенту в WhatsApp"
+            value={replyText}
+            onChange={(event) => onReplyTextChange(event.target.value)}
+            disabled={isSending}
+          />
+          <div className={styles.composerActions}>
+            <Button
+              variant="primary"
+              icon={<Send size={18} aria-hidden="true" />}
+              onClick={onSendReply}
+              isBusy={isSending}
+              disabled={replyText.trim().length === 0}
+            >
+              {isSending ? "Отправляем…" : "Отправить"}
+            </Button>
+            <p className={styles.composerHint}>
+              {isHumanActive
+                ? "Сообщение уйдет пациенту от вашего имени."
+                : "После отправки диалог перейдет к вам, агент отвечать перестанет."}
+            </p>
+          </div>
+        </div>
+
         <div className={styles.threadActions}>
           {isHumanActive ? (
-            <Button variant="primary" onClick={onRelease} isBusy={isActing}>
+            <Button onClick={onRelease} isBusy={isActing}>
               {isActing ? "Возвращаем…" : "Вернуть агенту"}
             </Button>
           ) : (
-            <Button variant="primary" onClick={onTake} isBusy={isActing}>
+            <Button onClick={onTake} isBusy={isActing}>
               {isActing ? "Берем…" : "Взять диалог"}
             </Button>
           )}
@@ -354,7 +479,15 @@ function ConversationThread({
   )
 }
 
-function MessageRow({ message }: { message: Message }) {
+function MessageRow({
+  message,
+  isSending,
+  onSendDraft,
+}: {
+  message: Message
+  isSending: boolean
+  onSendDraft: (messageId: string) => void
+}) {
   if (message.sender === "system") {
     return (
       <li className={styles.systemMessage}>
@@ -373,6 +506,29 @@ function MessageRow({ message }: { message: Message }) {
           {MESSAGE_SENDER_LABEL[message.sender]}
         </span>
         <p className={styles.messageText}>{message.text}</p>
+        {message.delivery ? (
+          <div className={styles.delivery}>
+            <StatusBadge
+              tone={MESSAGE_DELIVERY_TONE[message.delivery.status]}
+              icon={DELIVERY_ICON[message.delivery.status]}
+            >
+              {MESSAGE_DELIVERY_LABEL[message.delivery.status]}
+            </StatusBadge>
+            {message.delivery.status !== "sent" ? (
+              <Button
+                icon={<Send size={16} aria-hidden="true" />}
+                aria-label="Отправить это сообщение пациенту"
+                onClick={() => onSendDraft(message.id)}
+                isBusy={isSending}
+              >
+                Отправить
+              </Button>
+            ) : null}
+            {message.delivery.error ? (
+              <p className={styles.deliveryError}>{message.delivery.error}</p>
+            ) : null}
+          </div>
+        ) : null}
         <time className={styles.messageTime} dateTime={message.sentAt}>
           {formatTime(message.sentAt)}
         </time>

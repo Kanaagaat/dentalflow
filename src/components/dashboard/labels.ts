@@ -7,6 +7,7 @@ import type {
   ExceptionType,
   HandoffReason,
   Language,
+  MessageDeliveryStatus,
   MessageSender,
   Weekday,
 } from "@/lib/types"
@@ -44,6 +45,18 @@ export const MESSAGE_SENDER_LABEL: Record<MessageSender, string> = {
   agent: "Агент",
   staff: "Администратор",
   system: "Система",
+}
+
+export const MESSAGE_DELIVERY_LABEL: Record<MessageDeliveryStatus, string> = {
+  sent: "Отправлено в WhatsApp",
+  failed: "Не доставлено",
+  draft: "Черновик, не отправлен",
+}
+
+export const MESSAGE_DELIVERY_TONE: Record<MessageDeliveryStatus, Tone> = {
+  sent: "success",
+  failed: "danger",
+  draft: "warning",
 }
 
 export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {

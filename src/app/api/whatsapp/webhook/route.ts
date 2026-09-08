@@ -11,6 +11,7 @@ import {
   verifyMetaSignature,
 } from "@/lib/whatsapp/meta";
 import { runWhatsAppSingleFlight } from "@/lib/whatsapp/single-flight";
+import { recordDeliveryResult, recordDraft } from "@/lib/whatsapp/delivery";
 
 export const runtime = "nodejs";
 
@@ -84,6 +85,41 @@ export async function POST(request: Request) {
         }
         const retryableFailure =
           shouldSend && !delivery.sent && isRetryableWhatsAppFailure(delivery);
+
+        // Результат отправки пишется рядом с ответом агента: в админке видно
+        // «не доставлено» и причину, а не молчащий номер.
+        const conversationId = `wa_${message.from}`;
+        const replyMessage = dentalRepository.findReplyMessage(
+          DEMO_CLINIC_ID,
+          message.externalId,
+        );
+        if (replyMessage) {
+          if (shouldSend || alreadyDelivered) {
+            const outcome = recordDeliveryResult({
+              clinicId: DEMO_CLINIC_ID,
+              conversationId,
+              messageId: replyMessage.id,
+              delivery: alreadyDelivered ? { sent: true } : delivery,
+            });
+            // Постоянный отказ — это потерянное обращение: диалог уходит
+            // человеку. Временный отказ Meta повторит сама.
+            if (outcome.status === "failed" && !retryableFailure) {
+              dentalRepository.markHandoff(
+                DEMO_CLINIC_ID,
+                conversationId,
+                `Ответ не доставлен: ${outcome.error ?? "причина неизвестна"}`,
+              );
+            }
+          } else {
+            recordDraft({
+              clinicId: DEMO_CLINIC_ID,
+              conversationId,
+              messageId: replyMessage.id,
+              mode: runtimeStatus.mode,
+            });
+          }
+        }
+
         if (shouldSend && !delivery.sent) {
           console.error("[whatsapp-webhook] reply was not delivered", {
             mode: runtimeStatus.mode,

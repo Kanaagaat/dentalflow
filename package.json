@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "node --import tsx --test tests/**/*.test.ts"
+    "test": "node --import tsx --test tests/**/*.test.ts",
+    "whatsapp:doctor": "node --import tsx scripts/whatsapp-doctor.ts",
+    "whatsapp:register": "node --import tsx scripts/whatsapp-register.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.60",

@@ -75,6 +75,13 @@ export interface Appointment {
   createdAt: string;
 }
 
+/**
+ * Что случилось с исходящим сообщением. Молчание номера почти всегда одно из
+ * двух: Meta отклонила отправку или агент работает в режиме черновиков — и то,
+ * и другое должно быть видно прямо в диалоге, а не только в логах.
+ */
+export type MessageDeliveryStatus = "sent" | "failed" | "draft";
+
 export interface Message {
   id: string;
   clinicId: string;
@@ -86,6 +93,10 @@ export interface Message {
   /** Provider message ID this agent reply was generated for. */
   replyToExternalId?: string;
   replyDeliveredAt?: string;
+  /** Только для исходящих. У симулятора и демо-данных не заполняется. */
+  deliveryStatus?: MessageDeliveryStatus;
+  /** Причина по-русски, если сообщение не ушло. */
+  deliveryError?: string | null;
 }
 
 export interface BookingDraft {

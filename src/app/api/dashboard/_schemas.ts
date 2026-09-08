@@ -64,3 +64,16 @@ export const agentSettingsSchema = z.object({
   greetingText: z.string().min(1).max(1000),
   emergencyText: z.string().min(1).max(1000),
 })
+
+/**
+ * Ответ администратора: либо собственный текст, либо отправка черновика,
+ * который агент уже сохранил в диалоге. Ровно одно из двух.
+ */
+export const conversationReplySchema = z
+  .object({
+    text: z.string().min(1).max(4096).optional(),
+    messageId: z.string().min(1).optional(),
+  })
+  .refine((value) => Boolean(value.text?.trim()) !== Boolean(value.messageId), {
+    message: "Укажите либо текст ответа, либо черновик агента.",
+  })

@@ -64,6 +64,9 @@ function mapCoreMessage(message: Message): DashboardMessage {
     sender: message.role,
     text: message.body,
     sentAt: message.createdAt,
+    delivery: message.deliveryStatus
+      ? { status: message.deliveryStatus, error: message.deliveryError ?? null }
+      : null,
   };
 }
 

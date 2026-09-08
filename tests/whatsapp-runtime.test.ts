@@ -99,13 +99,17 @@ test("network failures and timeouts are converted to safe delivery results", asy
   globalThis.fetch = async () => {
     throw new Error("socket included a sensitive provider message");
   };
-  assert.deepEqual(await sendWhatsAppText("77000000000", "Тест", "123"), {
+  const networkFailure = await sendWhatsAppText("77000000000", "Тест", "123");
+  assert.deepEqual(networkFailure, {
     sent: false,
     reason: "WhatsApp API network error",
+    hint: "Не удалось связаться с Graph API: сеть недоступна или истёк таймаут. Повторите отправку.",
     status: null,
     metaCode: null,
     metaSubcode: null,
   });
+  // Подсказка выводится из кода, а не из текста ошибки провайдера.
+  assert.ok(!JSON.stringify(networkFailure).includes("sensitive provider message"));
 
   globalThis.fetch = async () => {
     throw new DOMException("request timed out", "TimeoutError");
@@ -113,6 +117,7 @@ test("network failures and timeouts are converted to safe delivery results", asy
   assert.deepEqual(await sendWhatsAppText("77000000000", "Тест", "123"), {
     sent: false,
     reason: "WhatsApp API timeout",
+    hint: "Не удалось связаться с Graph API: сеть недоступна или истёк таймаут. Повторите отправку.",
     status: null,
     metaCode: null,
     metaSubcode: null,
@@ -134,13 +139,17 @@ test("failed Meta delivery returns safe diagnostic codes without response text",
       { status: 400, headers: { "content-type": "application/json" } },
     );
 
-  assert.deepEqual(await sendWhatsAppText("77000000000", "Тест", "123"), {
+  const failure = await sendWhatsAppText("77000000000", "Тест", "123");
+  assert.deepEqual(failure, {
     sent: false,
     reason: "WhatsApp API returned 400",
+    hint: "Номер получателя не в списке разрешённых. У тестового номера Meta можно писать только пяти проверенным номерам: добавьте получателя в Meta → WhatsApp → API Setup → To.",
     status: 400,
     metaCode: 131030,
     metaSubcode: 2494010,
   });
+  // Текст ответа Meta по-прежнему не возвращается наружу.
+  assert.ok(!JSON.stringify(failure).includes("Sensitive provider detail"));
 });
 
 test("only transient WhatsApp failures are retryable", () => {
@@ -186,4 +195,27 @@ test("concurrent webhook retries share one in-process task", async () => {
   assert.deepEqual(await first, { value: "reply", shared: false });
   assert.deepEqual(await second, { value: "reply", shared: true });
   assert.equal(executions, 1);
+});
+
+test("пустая WHATSAPP_GRAPH_VERSION больше не выключает отправку молча", async () => {
+  process.env.WHATSAPP_ACCESS_TOKEN = "test-access";
+  delete process.env.WHATSAPP_GRAPH_VERSION;
+  let requested = "";
+  globalThis.fetch = async (input: RequestInfo | URL) => {
+    requested = String(input);
+    return new Response("{}", { status: 200 });
+  };
+
+  assert.deepEqual(await sendWhatsAppText("77000000000", "Тест", "123"), { sent: true });
+  assert.match(requested, /graph\.facebook\.com\/v\d+\.\d+\/123\/messages/);
+});
+
+test("без токена и номера причина отказа названа по-русски", async () => {
+  delete process.env.WHATSAPP_ACCESS_TOKEN;
+  const result = await sendWhatsAppText("77000000000", "Тест", "123");
+  assert.equal(result.sent, false);
+  assert.match(
+    result.sent ? "" : result.reason,
+    /WHATSAPP_ACCESS_TOKEN/,
+  );
 });

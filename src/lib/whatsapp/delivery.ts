@@ -1,0 +1,118 @@
+/**
+ * Одно место, где записывается, что стало с исходящим сообщением.
+ *
+ * До этого результат отправки жил только в `console.error`: при истёкшем токене
+ * агент «отвечал» в базу, пациент видел молчание, а у владельца в админке был
+ * обычный диалог без единого признака проблемы. Теперь причина лежит рядом с
+ * сообщением и видна в переписке.
+ */
+
+import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
+import { isDialablePhone } from "@/lib/data/phone";
+import { dentalRepository } from "@/lib/data/repository";
+import type { AgentSettings, MessageDeliveryStatus } from "@/lib/domain-types";
+import { sendWhatsAppText, type WhatsAppDeliveryResult } from "@/lib/whatsapp/meta";
+
+export interface DeliveryOutcome {
+  status: MessageDeliveryStatus;
+  /** Причина по-русски, если сообщение не ушло. */
+  error: string | null;
+}
+
+/** Почему ответ не отправляется в режиме черновиков или на паузе. */
+export function draftReason(mode: AgentSettings["mode"]): string {
+  const capped = getConfiguredAgentMode();
+  const envNote =
+    capped === "draft" || capped === "paused"
+      ? ` Режим задан переменной окружения AGENT_DEFAULT_MODE=${capped}: она перебивает настройку из админки.`
+      : "";
+
+  if (mode === "paused") {
+    return `Агент на паузе: ответ сохранён в диалоге, но пациенту не отправлен.${envNote || " Снимите паузу в настройках или отправьте ответ вручную."}`;
+  }
+  return `Режим «Черновики»: ответ сохранён в диалоге, но пациенту не отправлен.${envNote || " Включите автоответы в настройках или отправьте ответ кнопкой «Отправить»."}`;
+}
+
+/** Помечает ответ как неотправленный черновик — это тоже результат. */
+export function recordDraft(input: {
+  clinicId: string;
+  conversationId: string;
+  messageId: string;
+  mode: AgentSettings["mode"];
+}): DeliveryOutcome {
+  const outcome: DeliveryOutcome = { status: "draft", error: draftReason(input.mode) };
+  dentalRepository.setMessageDelivery(
+    input.clinicId,
+    input.conversationId,
+    input.messageId,
+    outcome,
+  );
+  return outcome;
+}
+
+/** Русская причина отказа: подсказка по коду, а не текст ответа Meta. */
+export function describeDeliveryFailure(
+  delivery: Extract<WhatsAppDeliveryResult, { sent: false }>,
+): string {
+  const hint = delivery.hint ?? delivery.reason;
+  return delivery.metaCode ? `${hint} Код Meta ${delivery.metaCode}.` : hint;
+}
+
+export function recordDeliveryResult(input: {
+  clinicId: string;
+  conversationId: string;
+  messageId: string;
+  delivery: WhatsAppDeliveryResult;
+}): DeliveryOutcome {
+  const outcome: DeliveryOutcome = input.delivery.sent
+    ? { status: "sent", error: null }
+    : { status: "failed", error: describeDeliveryFailure(input.delivery) };
+  dentalRepository.setMessageDelivery(
+    input.clinicId,
+    input.conversationId,
+    input.messageId,
+    outcome,
+  );
+  return outcome;
+}
+
+export async function deliverMessage(input: {
+  clinicId: string;
+  conversationId: string;
+  messageId: string;
+  to: string;
+  body: string;
+  phoneNumberId?: string;
+}): Promise<DeliveryOutcome> {
+  const existing = dentalRepository.getMessage(
+    input.clinicId,
+    input.conversationId,
+    input.messageId,
+  );
+  // Meta повторяет доставку webhook при любой заминке. Второй раз то же
+  // сообщение пациенту не уходит.
+  if (existing?.deliveryStatus === "sent") {
+    return { status: "sent", error: null };
+  }
+
+  if (!isDialablePhone(input.to)) {
+    const outcome: DeliveryOutcome = {
+      status: "failed",
+      error: `Телефон пациента не годится для отправки: ${input.to}. У демо-диалогов номер замаскирован.`,
+    };
+    dentalRepository.setMessageDelivery(
+      input.clinicId,
+      input.conversationId,
+      input.messageId,
+      outcome,
+    );
+    return outcome;
+  }
+
+  const delivery = await sendWhatsAppText(
+    input.to.replace(/\D/g, ""),
+    input.body,
+    input.phoneNumberId || (process.env.WHATSAPP_PHONE_NUMBER_ID ?? ""),
+  );
+  return recordDeliveryResult({ ...input, delivery });
+}

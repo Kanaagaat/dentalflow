@@ -127,15 +127,35 @@ export interface ConversationSummary {
 
 export type MessageSender = "patient" | "agent" | "staff" | "system"
 
+export type MessageDeliveryStatus = "sent" | "failed" | "draft"
+
+export interface MessageDelivery {
+  status: MessageDeliveryStatus
+  /** Причина по-русски, если сообщение не ушло пациенту. */
+  error: string | null
+}
+
 export interface Message {
   id: string
   sender: MessageSender
   text: string
   sentAt: string
+  /** Только у исходящих. Пусто — отправка не отслеживалась (симулятор, демо). */
+  delivery?: MessageDelivery | null
 }
 
 export interface ConversationDetail extends ConversationSummary {
   messages: Message[]
+}
+
+/**
+ * Ответ на отправку из админки. Диалог возвращается целиком, чтобы экран не
+ * додумывал состояние, а `delivery` отвечает на единственный важный вопрос:
+ * сообщение дошло до WhatsApp или нет.
+ */
+export interface ConversationReplyResult {
+  conversation: ConversationDetail
+  delivery: MessageDelivery
 }
 
 export type AgentMode = "draft" | "auto" | "paused"

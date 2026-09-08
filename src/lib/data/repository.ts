@@ -10,6 +10,7 @@ import type {
   DashboardSummary,
   DentalService,
   Message,
+  MessageDeliveryStatus,
 } from "@/lib/domain-types";
 
 declare global {
@@ -250,6 +251,43 @@ export class DemoDentalRepository {
     conversation.lastMessageAt = created.createdAt;
     if (message.role === "patient") conversation.unreadCount += 1;
     return created;
+  }
+
+  getMessage(clinicId: string, conversationId: string, messageId: string): Message | null {
+    const conversation = this.getConversation(clinicId, conversationId);
+    return conversation?.messages.find((item) => item.id === messageId) ?? null;
+  }
+
+  /** Ответ агента на конкретное входящее сообщение Meta. */
+  findReplyMessage(clinicId: string, externalId: string): Message | null {
+    for (const conversation of state().conversations) {
+      if (conversation.clinicId !== clinicId) continue;
+      const message = conversation.messages.findLast(
+        (item) => item.role === "agent" && item.replyToExternalId === externalId,
+      );
+      if (message) return message;
+    }
+    return null;
+  }
+
+  /**
+   * Результат отправки живёт рядом с сообщением. Иначе «не доставлено» видно
+   * только в логах сервера, а владелец видит молчащий номер и ничего больше.
+   */
+  setMessageDelivery(
+    clinicId: string,
+    conversationId: string,
+    messageId: string,
+    delivery: {
+      status: MessageDeliveryStatus;
+      error?: string | null;
+    },
+  ): Message | null {
+    const message = this.getMessage(clinicId, conversationId, messageId);
+    if (!message) return null;
+    message.deliveryStatus = delivery.status;
+    message.deliveryError = delivery.error ?? null;
+    return message;
   }
 
   hasExternalMessage(clinicId: string, externalId: string): boolean {
