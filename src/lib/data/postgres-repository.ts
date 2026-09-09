@@ -490,8 +490,9 @@ export class PostgresDentalRepository implements DentalRepository {
     const [rateRows, ruleRows] = await Promise.all([
       query<StaffServiceRow>(
         `select staff_id, service_id, price_type, price_from, price_to, duration_minutes
-           from staff_services where staff_id = any($1::text[])`,
-        [ids],
+           from staff_services
+          where clinic_id = $1 and staff_id = any($2::text[])`,
+        [clinicId, ids],
       ),
       query<StaffAvailabilityRow>(
         `select ${STAFF_AVAILABILITY_COLUMNS} from staff_availability_rules
@@ -555,12 +556,15 @@ export class PostgresDentalRepository implements DentalRepository {
 
       // Услуги и расписание заменяются целиком: снятая галочка услуги должна
       // исчезнуть, а слияние оставило бы её в базе навсегда.
-      await client.query(`delete from staff_services where staff_id = $1`, [staff.id]);
+      await client.query(
+        `delete from staff_services where clinic_id = $1 and staff_id = $2`,
+        [clinicId, staff.id],
+      );
       for (const rate of staff.services) {
         await client.query(
-          `insert into staff_services (staff_id, service_id, price_type, price_from,
-                                       price_to, duration_minutes)
-           select $1, $2, $3, $4, $5, $6
+          `insert into staff_services (clinic_id, staff_id, service_id, price_type,
+                                       price_from, price_to, duration_minutes)
+           select $7, $1, $2, $3, $4, $5, $6
             where exists (select 1 from services where id = $2 and clinic_id = $7)`,
           [
             staff.id,

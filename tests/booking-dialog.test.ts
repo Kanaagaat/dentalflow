@@ -53,6 +53,25 @@ test("номер и подпись варианта понимаются без 
   if (byLabel.kind === "matched") assert.equal(byLabel.slot.startsAt, FIXED_SLOTS[1].startsAt);
 });
 
+test("естественная фраза выбора понимается, но номер зуба — нет", () => {
+  const selected = selectOfferedSlot(
+    "Выбираю второй вариант.",
+    FIXED_SLOTS,
+    "Asia/Almaty",
+  );
+  const dentalNumber = selectOfferedSlot(
+    "У меня болит второй зуб",
+    FIXED_SLOTS,
+    "Asia/Almaty",
+  );
+
+  assert.equal(selected.kind, "matched");
+  if (selected.kind === "matched") {
+    assert.equal(selected.slot.startsAt, FIXED_SLOTS[1].startsAt);
+  }
+  assert.equal(dentalNumber.kind, "not_selection");
+});
+
 test("непредложенное время не превращается в запись", () => {
   const result = selectOfferedSlot("сб в 18:00", FIXED_SLOTS, "Asia/Almaty");
   assert.equal(result.kind, "not_found");
@@ -63,6 +82,26 @@ test("безопасный режим показывает цены по зап�
   assert.match(reply.text, /Актуальные цены/);
   assert.match(reply.text, /Первичная консультация — 5\s000 ₸/);
   assert.match(reply.text, /Лечение кариеса — от 18\s000 до 35\s000 ₸/);
+});
+
+test("запрос записи без услуги просит выбрать услугу и не подставляет консультацию", async () => {
+  const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "Как записаться на приём?");
+
+  assert.equal(reply.slots, undefined);
+  assert.equal(reply.handoff, false);
+  assert.match(reply.text, /напишите нужную услугу/i);
+  assert.match(reply.text, /Первичная консультация/);
+});
+
+test("цена отсутствующей чистки не превращается в общий прайс", async () => {
+  const reply = await createSafeFallbackReply(
+    PRIMARY_CLINIC_ID,
+    "Сколько стоит профессиональная чистка зубов?",
+  );
+
+  assert.equal(reply.intent, "Услуга не настроена");
+  assert.match(reply.text, /Не нашёл эту услугу/);
+  assert.doesNotMatch(reply.text, /Актуальные цены/);
 });
 
 test("короткий выбор слота требует подтверждения, а «ага» создаёт запись", async () => {

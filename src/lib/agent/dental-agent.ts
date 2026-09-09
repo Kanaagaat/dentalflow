@@ -17,6 +17,7 @@ import { buildDentalAgentSystemPrompt } from "@/lib/agent/system-prompt";
 import {
   serviceForStaff,
   servicePriceVariants,
+  slotLabelWithStaff,
   staffForService,
   staffLabel,
 } from "@/lib/staff/roster";
@@ -44,6 +45,12 @@ export async function createDentalAgent(context: AgentContext) {
   const roster = (await dentalRepository.listStaff(context.clinicId)).filter(
     (item) => item.isActive,
   );
+  const setIntent = (intent: string) =>
+    dentalRepository.updateConversationIntent(
+      context.clinicId,
+      context.conversationId,
+      intent,
+    );
 
   /** Цены услуги по врачам. Пусто — цена одна на клинику. */
   const priceVariants = (service: Parameters<typeof servicePriceVariants>[0]) =>
@@ -78,39 +85,45 @@ export async function createDentalAgent(context: AgentContext) {
       get_clinic_info: tool({
         description: "Получить подтверждённые контакты клиники и рабочее расписание.",
         inputSchema: z.object({}),
-        execute: async () => ({
-          name: safeToolText(clinic.name, "Стоматология", 120),
-          phone: safeToolText(clinic.phone, "Контакт уточняет администратор", 80),
-          address: safeToolText(clinic.address, "Адрес уточняет администратор", 300),
-          timeZone: clinic.timezone,
-          availability: (await dentalRepository.listAvailability(context.clinicId))
-            .filter((rule) => rule.enabled)
-            .map((rule) => ({
-              dayOfWeek: rule.dayOfWeek,
-              startTime: rule.startTime,
-              endTime: rule.endTime,
-              breakStart: rule.breakStart,
-              breakEnd: rule.breakEnd,
-            })),
-        }),
+        execute: async () => {
+          await setIntent("Информация о клинике");
+          return {
+            name: safeToolText(clinic.name, "Стоматология", 120),
+            phone: safeToolText(clinic.phone, "Контакт уточняет администратор", 80),
+            address: safeToolText(clinic.address, "Адрес уточняет администратор", 300),
+            timeZone: clinic.timezone,
+            availability: (await dentalRepository.listAvailability(context.clinicId))
+              .filter((rule) => rule.enabled)
+              .map((rule) => ({
+                dayOfWeek: rule.dayOfWeek,
+                startTime: rule.startTime,
+                endTime: rule.endTime,
+                breakStart: rule.breakStart,
+                breakEnd: rule.breakEnd,
+              })),
+          };
+        },
       }),
       list_services: tool({
         description: "Получить список всех активных услуг клиники с утверждёнными ценами. Использовать для общего запроса прайс-листа.",
         inputSchema: z.object({}),
-        execute: async () => ({
-          services: (await dentalRepository.listServices(context.clinicId))
-            .filter((item) => item.isActive)
-            .map((item) => ({
-              id: item.id,
-              name: safeToolText(item.name, "Стоматологическая услуга", 120),
-              description: safeToolText(item.description, "", 500),
-              price: formatPrice(item, isKazakhMessage(context.latestMessage) ? "kk" : "ru"),
-              // Заполняется, только когда цена зависит от врача. Пустое поле —
-              // цена одна, и перечислять фамилии пациенту незачем.
-              priceByStaff: priceVariants(item),
-              durationMinutes: item.durationMinutes,
-            })),
-        }),
+        execute: async () => {
+          await setIntent("Услуги и цены");
+          return {
+            services: (await dentalRepository.listServices(context.clinicId))
+              .filter((item) => item.isActive)
+              .map((item) => ({
+                id: item.id,
+                name: safeToolText(item.name, "Стоматологическая услуга", 120),
+                description: safeToolText(item.description, "", 500),
+                price: formatPrice(item, isKazakhMessage(context.latestMessage) ? "kk" : "ru"),
+                // Заполняется, только когда цена зависит от врача. Пустое поле —
+                // цена одна, и перечислять фамилии пациенту незачем.
+                priceByStaff: priceVariants(item),
+                durationMinutes: item.durationMinutes,
+              })),
+          };
+        },
       }),
       find_service: tool({
         description: "Найти услугу клиники по словам пациента и получить утвержденную цену или направление. В providers — врачи, которые ведут эту услугу.",
@@ -125,7 +138,11 @@ export async function createDentalAgent(context: AgentContext) {
               return normalized.includes(normalizedAlias);
             }),
           );
-          if (!service) return { found: false };
+          if (!service) {
+            await setIntent("Услуга не найдена");
+            return { found: false };
+          }
+          await setIntent(service.name);
           const notesAssessment = assessPromptInjection(service.agentNotes ?? "");
           return {
             found: true,
@@ -177,6 +194,7 @@ export async function createDentalAgent(context: AgentContext) {
           const service = (await dentalRepository.listServices(context.clinicId))
             .find((item) => item.id === serviceId && item.isActive);
           if (!service) return { ok: false, reason: "Услуга недоступна" };
+          await setIntent(`Запись: ${service.name}`);
           const chosen = staffId
             ? roster.find((item) => item.id === staffId) ?? null
             : null;
@@ -193,10 +211,14 @@ export async function createDentalAgent(context: AgentContext) {
             { serviceId: service.id, staffId: staffId ?? null },
           )).map((slot) => ({
             ...slot,
-            label: formatSlotLabel(
-              slot.startsAt,
-              clinic.timezone,
-              usesKazakh ? "kk" : "ru",
+            label: slotLabelWithStaff(
+              formatSlotLabel(
+                slot.startsAt,
+                clinic.timezone,
+                usesKazakh ? "kk" : "ru",
+              ),
+              slot.staffName,
+              roster.length,
             ),
           }));
           if (slots.length) {
@@ -259,26 +281,31 @@ export async function createDentalAgent(context: AgentContext) {
             source: "whatsapp",
           });
           await dentalRepository.clearBookingDraft(context.clinicId, context.conversationId);
+          await setIntent(`Запись создана: ${service.name}`);
           return { ok: true, appointment };
         },
       }),
       list_staff: tool({
         description: "Получить врачей клиники: специальность и услуги, которые они ведут. Использовать, когда пациент спрашивает про врачей или выбирает, к кому записаться.",
         inputSchema: z.object({}),
-        execute: async () => ({
-          staff: roster.map((item) => ({
-            staffId: item.id,
-            name: safeToolText(staffLabel(item), "Врач клиники", 120),
-            // Пустой список услуг означает «ведёт все услуги клиники».
-            serviceIds: item.services.map((rate) => rate.serviceId),
-          })),
-        }),
+        execute: async () => {
+          await setIntent("Врачи клиники");
+          return {
+            staff: roster.map((item) => ({
+              staffId: item.id,
+              name: safeToolText(staffLabel(item), "Врач клиники", 120),
+              // Пустой список услуг означает «ведёт все услуги клиники».
+              serviceIds: item.services.map((rate) => rate.serviceId),
+            })),
+          };
+        },
       }),
       request_human_handoff: tool({
         description: "Остановить автоматизацию и передать разговор администратору.",
         inputSchema: z.object({ reason: z.string().min(3).max(300) }),
         execute: async ({ reason }) => {
           await dentalRepository.markHandoff(context.clinicId, context.conversationId, reason);
+          await setIntent(reason);
           const humanRequested =
             getSafetyReason(context.latestMessage) === "Пациент попросил подключить человека";
           return {

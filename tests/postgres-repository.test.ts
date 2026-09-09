@@ -80,6 +80,46 @@ describe("Postgres-репозиторий", { skip: hasDatabase() ? false : "DAT
     assert.equal(service.agentNotes, "Внутренняя заметка");
   });
 
+  test("услуга сотрудника сохраняется с clinic_id", async () => {
+    await postgres.upsertService(CLINIC, {
+      id: "service_staff_test",
+      clinicId: CLINIC,
+      name: "Осмотр сотрудника",
+      aliases: [],
+      description: "",
+      agentNotes: "",
+      priceType: "fixed",
+      priceFrom: 7_000,
+      priceTo: null,
+      durationMinutes: 30,
+      isActive: true,
+      referral: null,
+    });
+
+    const saved = await postgres.upsertStaff(CLINIC, {
+      id: "staff_test",
+      clinicId: CLINIC,
+      firstName: "Тест",
+      lastName: "Врач",
+      specialty: "Терапевт",
+      isActive: true,
+      scheduleMode: "clinic",
+      schedule: [],
+      services: [
+        {
+          serviceId: "service_staff_test",
+          priceType: null,
+          priceFrom: null,
+          priceTo: null,
+          durationMinutes: null,
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    });
+
+    assert.equal(saved.services[0]?.serviceId, "service_staff_test");
+  });
+
   test("время работы возвращается без секунд", async () => {
     await postgres.upsertAvailabilityByDay(CLINIC, {
       id: "availability_test_1",

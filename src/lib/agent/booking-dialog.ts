@@ -85,6 +85,19 @@ const ORDINALS: Record<string, number> = {
   бесинши: 4,
 };
 
+const SLOT_SELECTION_WORDS = new Set([
+  "вариант",
+  "выбираю",
+  "выбрал",
+  "выбрала",
+  "беру",
+  "возьму",
+  "подходит",
+  "таңдаймын",
+  "тандаймын",
+  "аламын",
+]);
+
 export type SlotSelectionResult =
   | { kind: "matched"; slot: AvailableSlot }
   | { kind: "ambiguous"; slots: AvailableSlot[] }
@@ -192,8 +205,14 @@ function extractTime(
 }
 
 function indexFromMessage(value: string): { index: number; explicit: boolean } | null {
+  const tokens = wordTokens(value);
   for (const [word, index] of Object.entries(ORDINALS)) {
-    if (value === word || value === `${word} вариант`) return { index, explicit: true };
+    if (
+      tokens.includes(word) &&
+      (tokens.length === 1 || tokens.some((token) => SLOT_SELECTION_WORDS.has(token)))
+    ) {
+      return { index, explicit: true };
+    }
   }
   const numeric = value.match(
     /^(?:(вариант|номер|№)\s*)?(\d{1,2})(?:\s*-?\s*(?:й|ый|ой))?$/u,
