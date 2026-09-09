@@ -6,6 +6,16 @@ type AgentMode = AgentSettings["mode"];
 
 const DEFAULT_GRAPH_VERSION = "v23.0";
 
+/**
+ * Имя и язык шаблона напоминаний по умолчанию.
+ *
+ * Лежат здесь, а не в двух файлах порознь: рассылка брала одно значение,
+ * диагностика проверяла другое, и «шаблон не задан» соседствовало с реальными
+ * отправками под именем по умолчанию.
+ */
+export const DEFAULT_REMINDER_TEMPLATE = "appointment_reminder_ru";
+export const DEFAULT_REMINDER_LANGUAGE = "ru";
+
 export function graphVersion(): string {
   return process.env.WHATSAPP_GRAPH_VERSION?.trim() || DEFAULT_GRAPH_VERSION;
 }

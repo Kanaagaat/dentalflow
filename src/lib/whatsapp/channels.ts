@@ -1,5 +1,9 @@
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { hasDatabase, query, queryOne } from "@/lib/db/client";
+import {
+  DEFAULT_REMINDER_LANGUAGE,
+  DEFAULT_REMINDER_TEMPLATE,
+} from "@/lib/whatsapp/meta";
 import { decryptToken, encryptToken } from "@/lib/whatsapp/token-crypto";
 
 /**
@@ -101,8 +105,9 @@ function environmentChannel(): WhatsAppChannel | null {
     displayPhone: "",
     accessToken: null,
     reminderTemplate:
-      process.env.WHATSAPP_REMINDER_TEMPLATE_NAME?.trim() || "appointment_reminder_ru",
-    reminderLanguage: process.env.WHATSAPP_REMINDER_LANGUAGE?.trim() || "ru",
+      process.env.WHATSAPP_REMINDER_TEMPLATE_NAME?.trim() || DEFAULT_REMINDER_TEMPLATE,
+    reminderLanguage:
+      process.env.WHATSAPP_REMINDER_LANGUAGE?.trim() || DEFAULT_REMINDER_LANGUAGE,
     status: "active",
   };
 }
