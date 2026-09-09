@@ -1,6 +1,11 @@
 import { dentalRepository } from "@/lib/data/repository";
+import { phoneKey } from "@/lib/data/phone";
 import { hasDatabase, transaction } from "@/lib/db/client";
-import { sendWhatsAppTemplate } from "@/lib/whatsapp/meta";
+import {
+  sendWhatsAppTemplate,
+  sendWhatsAppText,
+  type WhatsAppDeliveryResult,
+} from "@/lib/whatsapp/meta";
 import {
   listActiveChannels,
   primaryChannel,
@@ -19,6 +24,46 @@ export async function findDueAppointmentReminders(clinicId: string, now = new Da
         new Date(item.startsAt).getTime() > now.getTime() &&
         new Date(item.startsAt).getTime() <= latestStart,
     );
+}
+
+
+/** Окно обслуживания WhatsApp: 24 часа с последнего сообщения пациента. */
+const SERVICE_WINDOW_MS = 24 * 60 * 60_000;
+
+/** Текст напоминания. Совпадает с телом шаблона appointment_reminder_ru. */
+function reminderText(patientName: string, clinicName: string, dateTime: string): string {
+  return (
+    `Здравствуйте, ${patientName}! Напоминаем о вашей записи в клинику ` +
+    `«${clinicName}»: ${dateTime}. Если планы изменились, ответьте на это ` +
+    "сообщение — перенесём или отменим."
+  );
+}
+
+/**
+ * Писал ли пациент за последние сутки.
+ *
+ * WhatsApp делит исходящие на два вида: шаблон можно слать когда угодно, а
+ * свободный текст — только 24 часа после сообщения пациента. Диалог заводится
+ * по номеру (`wa_<цифры>`), поэтому запись, сделанную через агента, легко
+ * связать с перепиской.
+ */
+async function serviceWindowOpen(
+  clinicId: string,
+  phone: string,
+  now: Date,
+): Promise<boolean> {
+  const digits = phoneKey(phone);
+  if (!digits) return false;
+  const conversation = await dentalRepository.getConversation(clinicId, `wa_${digits}`);
+  if (!conversation) return false;
+
+  let lastInbound = 0;
+  for (const message of conversation.messages) {
+    if (message.role !== "patient") continue;
+    const at = new Date(message.createdAt).getTime();
+    if (at > lastInbound) lastInbound = at;
+  }
+  return lastInbound > 0 && now.getTime() - lastInbound < SERVICE_WINDOW_MS;
 }
 
 /**
@@ -50,7 +95,7 @@ export async function sendDueAppointmentReminders(
       hour: "2-digit",
       minute: "2-digit",
     }).format(startsAt);
-    const delivery = await sendWhatsAppTemplate({
+    let delivery: WhatsAppDeliveryResult = await sendWhatsAppTemplate({
       to: appointment.patientPhone,
       phoneNumberId: active.phoneNumberId,
       templateName: active.reminderTemplate,
@@ -58,6 +103,27 @@ export async function sendDueAppointmentReminders(
       bodyParameters: [appointment.patientName, clinic.name, dateTime],
       accessToken: active.accessToken ?? undefined,
     });
+
+    // Шаблон — единственный способ написать первым, но он же единственная
+    // точка отказа: пока Meta его не одобрила, переименовала или приостановила,
+    // не уходит ни одно напоминание. Если пациент писал за последние сутки,
+    // окно обслуживания открыто и тот же текст доходит обычным сообщением.
+    // Причина отказа шаблона при этом не теряется — её показывает
+    // /api/whatsapp/health, поэтому запасной путь не маскирует настройку.
+    if (!delivery.sent && (await serviceWindowOpen(clinicId, appointment.patientPhone, now))) {
+      console.warn("[reminders] шаблон отклонён, пробуем окно обслуживания", {
+        appointmentId: appointment.id,
+        reason: delivery.reason,
+      });
+      const inWindow = await sendWhatsAppText(
+        appointment.patientPhone.replace(/\D/g, ""),
+        reminderText(appointment.patientName, clinic.name, dateTime),
+        active.phoneNumberId,
+        active.accessToken ?? undefined,
+      );
+      if (inWindow.sent) delivery = inWindow;
+    }
+
     if (delivery.sent) {
       await dentalRepository.markReminderSent(clinicId, appointment.id, now.toISOString());
     }

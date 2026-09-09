@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
+import { phoneKey } from "@/lib/data/phone";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { installDemoClinic } from "./fixtures";
 import {
@@ -177,4 +178,100 @@ test("проход планировщика без базы выполняетс
   // и не должен превращать проход в «пропущено».
   const sweep = await runReminderSweep(new Date("2030-06-03T07:00:00.000Z"));
   assert.equal(sweep.ran, true);
+});
+
+test("отклонённый шаблон не отменяет напоминание, если пациент писал за сутки", async () => {
+  // Ровно случай, из-за которого напоминания молчали: шаблона в Meta нет,
+  // каждая отправка падает с 132001. Пациент при этом только что записался
+  // через WhatsApp, окно обслуживания открыто — текст дойдёт обычным сообщением.
+  const now = new Date();
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "test-phone-number-id";
+  process.env.WHATSAPP_ACCESS_TOKEN = "test-token";
+
+  const phone = "+77001234567";
+  await dentalRepository.ensureConversation(
+    PRIMARY_CLINIC_ID,
+    `wa_${phoneKey(phone)}`,
+    "Тестовый пациент",
+    phone,
+  );
+  await dentalRepository.addMessage(PRIMARY_CLINIC_ID, `wa_${phoneKey(phone)}`, {
+    role: "patient",
+    body: "Хочу записаться",
+  });
+
+  const starts = new Date(now.getTime() + 60 * 60_000);
+  const appointment = await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Тестовый пациент",
+    patientPhone: phone,
+    serviceId: "service_consultation",
+    startsAt: starts.toISOString(),
+    endsAt: new Date(starts.getTime() + 30 * 60_000).toISOString(),
+    source: "whatsapp",
+  });
+
+  const calls: Array<{ type: string; body: string }> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
+    const payload = JSON.parse(String(init?.body ?? "{}"));
+    calls.push({ type: payload.type, body: init?.body ?? "" });
+    if (payload.type === "template") {
+      return new Response(
+        JSON.stringify({ error: { code: 132001, message: "template not found" } }),
+        { status: 404 },
+      );
+    }
+    return new Response(JSON.stringify({ messages: [{ id: "wamid.test" }] }), { status: 200 });
+  }) as typeof globalThis.fetch;
+
+  try {
+    const results = await sendDueAppointmentReminders(PRIMARY_CLINIC_ID, now);
+    assert.deepEqual(calls.map((call) => call.type), ["template", "text"]);
+    assert.equal(results.find((item) => item.appointmentId === appointment.id)?.sent, true);
+    assert.match(calls[1].body, /Напоминаем о вашей записи/);
+    assert.notEqual(
+      (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).find(
+        (item) => item.id === appointment.id,
+      )?.reminderSentAt,
+      null,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("без свежего сообщения пациента запасной путь не включается", async () => {
+  // Вне 24 часов свободный текст запрещён правилами WhatsApp: пробовать его
+  // означало бы гарантированный отказ 131047 вместо честного «не отправлено».
+  const now = new Date();
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "test-phone-number-id";
+  process.env.WHATSAPP_ACCESS_TOKEN = "test-token";
+
+  const starts = new Date(now.getTime() + 60 * 60_000);
+  const appointment = await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Пациент без переписки",
+    patientPhone: "+77009998877",
+    serviceId: "service_consultation",
+    startsAt: starts.toISOString(),
+    endsAt: new Date(starts.getTime() + 30 * 60_000).toISOString(),
+    source: "admin",
+  });
+
+  const types: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
+    types.push(JSON.parse(String(init?.body ?? "{}")).type);
+    return new Response(
+      JSON.stringify({ error: { code: 132001, message: "template not found" } }),
+      { status: 404 },
+    );
+  }) as typeof globalThis.fetch;
+
+  try {
+    const results = await sendDueAppointmentReminders(PRIMARY_CLINIC_ID, now);
+    assert.deepEqual(types, ["template"]);
+    assert.equal(results.find((item) => item.appointmentId === appointment.id)?.sent, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
