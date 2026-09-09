@@ -54,6 +54,35 @@ function toChannel(row: ChannelRow): WhatsAppChannel {
   };
 }
 
+/** Код Postgres для «таблицы не существует». */
+const UNDEFINED_TABLE = "42P01";
+
+/**
+ * Запрос к реестру, переживающий отсутствие таблицы.
+ *
+ * Выкатка кода и миграция базы — два разных действия, и между ними есть
+ * промежуток. Без этой обёртки приложение в этом промежутке отвечало бы 500 на
+ * каждое входящее сообщение: пациенты писали бы в тишину, пока кто-нибудь не
+ * запустит `npm run db:migrate`. С ней номер из окружения продолжает работать
+ * как раньше, а в логах стоит понятная причина.
+ *
+ * Глушится ровно один код ошибки. Всё остальное — сбой связи, права, синтаксис —
+ * пробрасывается: молча проглоченная ошибка базы здесь означала бы, что
+ * сообщения второй клиники тихо уходят в первую.
+ */
+async function fromRegistry<T>(run: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if ((error as { code?: string })?.code !== UNDEFINED_TABLE) throw error;
+    console.warn(
+      "[whatsapp] таблицы whatsapp_channels нет — работает номер из окружения. " +
+        "Примените схему: npm run db:migrate",
+    );
+    return fallback;
+  }
+}
+
 /**
  * Канал, описанный переменными окружения, — та самая единственная клиника,
  * которая работала до появления реестра.
@@ -96,9 +125,13 @@ export async function resolveChannel(
   if (!id) return null;
 
   if (hasDatabase()) {
-    const row = await queryOne<ChannelRow>(
-      `select ${COLUMNS} from whatsapp_channels where phone_number_id = $1`,
-      [id],
+    const row = await fromRegistry(
+      () =>
+        queryOne<ChannelRow>(
+          `select ${COLUMNS} from whatsapp_channels where phone_number_id = $1`,
+          [id],
+        ),
+      null,
     );
     if (row) return toChannel(row);
   }
@@ -119,9 +152,13 @@ export async function listActiveChannels(): Promise<WhatsAppChannel[]> {
     return fallback ? [fallback] : [];
   }
 
-  const rows = await query<ChannelRow>(
-    `select ${COLUMNS} from whatsapp_channels
-      where status = 'active' order by clinic_id, created_at`,
+  const rows = await fromRegistry(
+    () =>
+      query<ChannelRow>(
+        `select ${COLUMNS} from whatsapp_channels
+          where status = 'active' order by clinic_id, created_at`,
+      ),
+    [] as ChannelRow[],
   );
   if (rows.length > 0) return rows.map(toChannel);
 
@@ -142,11 +179,15 @@ export async function primaryChannel(
   clinicId: string,
 ): Promise<WhatsAppChannel | null> {
   if (hasDatabase()) {
-    const row = await queryOne<ChannelRow>(
-      `select ${COLUMNS} from whatsapp_channels
-        where clinic_id = $1 and status = 'active'
-        order by created_at limit 1`,
-      [clinicId],
+    const row = await fromRegistry(
+      () =>
+        queryOne<ChannelRow>(
+          `select ${COLUMNS} from whatsapp_channels
+            where clinic_id = $1 and status = 'active'
+            order by created_at limit 1`,
+          [clinicId],
+        ),
+      null,
     );
     if (row) return toChannel(row);
   }
