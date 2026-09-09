@@ -12,11 +12,14 @@ import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
 import { dentalRepository, storageMode } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import {
+  DEFAULT_REMINDER_LANGUAGE,
+  DEFAULT_REMINDER_TEMPLATE,
   checkAccessToken,
   debugAccessToken,
   getEffectiveWhatsAppMode,
   getPhoneNumberInfo,
   getSubscribedApps,
+  graphCall,
   graphVersion,
   type MetaError,
   type PhoneNumberInfo,
@@ -446,19 +449,88 @@ async function agentModeCheck(): Promise<DiagnosticCheck> {
   };
 }
 
-function reminderTemplateCheck(): DiagnosticCheck {
-  const name = envValue("WHATSAPP_REMINDER_TEMPLATE_NAME");
-  return {
+/**
+ * Шаблон напоминаний: не «задана ли переменная», а есть ли он у Meta.
+ *
+ * Раньше проверка смотрела только на WHATSAPP_REMINDER_TEMPLATE_NAME и при
+ * пустой переменной писала «не задан, отправляться не будет». Отправка при этом
+ * шла — под именем по умолчанию, — и Meta отклоняла её кодом 132001, потому что
+ * такого шаблона в аккаунте не существовало. Диагностика говорила одно, прод
+ * делал другое, и месяц никто не получал напоминаний.
+ *
+ * Поэтому здесь спрашивается ровно то имя, под которым уйдёт сообщение, и
+ * спрашивается у Meta.
+ */
+async function reminderTemplateCheck(skipNetwork: boolean): Promise<DiagnosticCheck> {
+  const name = envValue("WHATSAPP_REMINDER_TEMPLATE_NAME") || DEFAULT_REMINDER_TEMPLATE;
+  const language = envValue("WHATSAPP_REMINDER_LANGUAGE") || DEFAULT_REMINDER_LANGUAGE;
+  const label = `${name}, язык ${language}`;
+  const base: Pick<DiagnosticCheck, "id" | "group" | "title"> = {
     id: "agent.reminder_template",
     group: "Агент",
     title: "Шаблон напоминаний",
-    status: name ? "ok" : "warn",
-    detail: name
-      ? `${name}, язык ${envValue("WHATSAPP_REMINDER_LANGUAGE") || "ru"}`
-      : "не задан — напоминания за 1–2 часа отправляться не будут",
-    fix: name
-      ? undefined
-      : "Утвердите шаблон в WhatsApp Manager → Message templates и положите его имя в WHATSAPP_REMINDER_TEMPLATE_NAME.",
+  };
+  const approve = `Создайте и утвердите шаблон «${name}» на языке ${language} в WhatsApp Manager → Message templates. Тело должно принимать три параметра по порядку: имя пациента, название клиники, дата и время.`;
+
+  if (skipNetwork) {
+    return {
+      ...base,
+      status: "skip",
+      detail: `${label} — статус у Meta не запрашивался.`,
+    };
+  }
+
+  const waba = envValue("WHATSAPP_BUSINESS_ACCOUNT_ID");
+  if (!waba) {
+    return {
+      ...base,
+      status: "warn",
+      detail: `${label} — статус у Meta не проверен`,
+      fix: "Задайте WHATSAPP_BUSINESS_ACCOUNT_ID, иначе отсутствие шаблона всплывёт только на живой отправке.",
+    };
+  }
+
+  const result = await graphCall<{ data?: Array<{ status?: string; rejected_reason?: string }> }>({
+    path: `${encodeURIComponent(waba)}/message_templates?fields=status,rejected_reason&name=${encodeURIComponent(name)}&language=${encodeURIComponent(language)}`,
+  });
+  if (!result.ok) {
+    return {
+      ...base,
+      status: "warn",
+      detail: `${label} — Meta не ответила: ${result.error.hint}`,
+      fix: "Проверьте токен и права whatsapp_business_management: без них статус шаблона узнать нельзя.",
+    };
+  }
+
+  const found = result.data.data?.[0];
+  if (!found) {
+    return {
+      ...base,
+      status: "fail",
+      detail: `${label} — такого шаблона в аккаунте нет, отправка упадёт с кодом 132001`,
+      fix: approve,
+    };
+  }
+  if (found.status === "APPROVED") {
+    return { ...base, status: "ok", detail: `${label} — одобрен` };
+  }
+  if (found.status === "PENDING") {
+    return {
+      ...base,
+      status: "warn",
+      detail: `${label} — на модерации у Meta`,
+      fix: "Дождитесь решения: до одобрения напоминания отклоняются кодом 132001.",
+    };
+  }
+  return {
+    ...base,
+    status: "fail",
+    detail: `${label} — статус ${found.status ?? "неизвестен"}${
+      found.rejected_reason && found.rejected_reason !== "NONE"
+        ? `, причина: ${found.rejected_reason}`
+        : ""
+    }`,
+    fix: approve,
   };
 }
 
@@ -657,7 +729,7 @@ export async function runWhatsAppDiagnostics(
     );
   }
 
-  checks.push(storageCheck(), configuredModeCheck(), await agentModeCheck(), reminderTemplateCheck());
+  checks.push(storageCheck(), configuredModeCheck(), await agentModeCheck(), await reminderTemplateCheck(Boolean(options.skipNetwork)));
 
   const failures = checks.filter((check) => check.status === "fail");
   const warnings = checks.filter((check) => check.status === "warn");

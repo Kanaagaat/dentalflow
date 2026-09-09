@@ -216,3 +216,16 @@ test("production health принимает секрет только в Authoriz
   assert.ok(Array.isArray(payload.checks));
   assert.equal(payload.error, undefined);
 });
+
+test("пустая переменная шаблона не выдаётся за отсутствие отправки", async () => {
+  // Рассылка при пустой переменной берёт имя по умолчанию и всё равно шлёт.
+  // Доктор раньше писал «не задан — отправляться не будет», и настоящая причина
+  // (шаблона нет у Meta, код 132001) оставалась невидимой.
+  delete process.env.WHATSAPP_REMINDER_TEMPLATE_NAME;
+  const report = await runWhatsAppDiagnostics({ skipNetwork: true });
+  const template = check(report, "agent.reminder_template");
+
+  assert.match(template.detail, /appointment_reminder_ru/);
+  assert.match(template.detail, /язык ru/);
+  assert.ok(!/не задан/.test(template.detail));
+});
