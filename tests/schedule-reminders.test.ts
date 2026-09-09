@@ -6,6 +6,7 @@ import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { installDemoClinic } from "./fixtures";
 import {
   findDueAppointmentReminders,
+  runReminderSweep,
   sendDueAppointmentReminders,
 } from "@/lib/reminders/service";
 
@@ -141,4 +142,39 @@ test("клиника без подключённого номера напоми
   });
 
   assert.deepEqual(await sendDueAppointmentReminders(PRIMARY_CLINIC_ID, now), []);
+});
+
+test("до наступления выбранного часа очередь пуста, ровно в него — нет", async () => {
+  // Тот самый случай, из-за которого напоминания не приходили: очередь пуста
+  // ровно до момента «за N часов», и наполняется только тогда. Планировщик,
+  // который заглядывает раз в сутки, этот момент почти всегда проходит мимо —
+  // отсюда требование к внешнему тику раз в 20 минут.
+  await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, {
+    remindersEnabled: true,
+    reminderLeadHours: 2,
+  });
+  const appointment = await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Тестовый пациент",
+    patientPhone: "+77001234567",
+    serviceId: "service_consultation",
+    startsAt: "2030-06-03T09:00:00.000Z",
+    endsAt: "2030-06-03T09:30:00.000Z",
+    source: "admin",
+  });
+  const due = async (iso: string) =>
+    (await findDueAppointmentReminders(PRIMARY_CLINIC_ID, new Date(iso))).some(
+      (item) => item.id === appointment.id,
+    );
+
+  assert.equal(await due("2030-06-03T06:59:00.000Z"), false, "за 2 часа 1 минуту — рано");
+  assert.equal(await due("2030-06-03T07:00:00.000Z"), true, "ровно за 2 часа — пора");
+  assert.equal(await due("2030-06-03T08:40:00.000Z"), true, "опоздавший тик всё ещё шлёт");
+  assert.equal(await due("2030-06-03T09:00:00.000Z"), false, "приём начался — поздно");
+});
+
+test("проход планировщика без базы выполняется, а не молчит", async () => {
+  // Локально и в тестах базы нет, конкурентных инстансов тоже — замок не нужен
+  // и не должен превращать проход в «пропущено».
+  const sweep = await runReminderSweep(new Date("2030-06-03T07:00:00.000Z"));
+  assert.equal(sweep.ran, true);
 });

@@ -1,4 +1,5 @@
 import { dentalRepository } from "@/lib/data/repository";
+import { hasDatabase, transaction } from "@/lib/db/client";
 import { sendWhatsAppTemplate } from "@/lib/whatsapp/meta";
 import {
   listActiveChannels,
@@ -94,4 +95,47 @@ export async function sendDueRemindersForAllClinics(now = new Date()) {
     }
   }
   return results;
+}
+
+/**
+ * Произвольное, но постоянное число: под ним проход держит advisory-lock.
+ * Меняется только вместе с пониманием, что старые инстансы больше не работают.
+ */
+const SWEEP_LOCK_KEY = 725_140_311;
+
+export type ClinicSweepResult = Awaited<ReturnType<typeof sendDueRemindersForAllClinics>>;
+
+export interface ReminderSweep {
+  /** Проход выполнен. `false` — тот же проход уже вёл другой запрос. */
+  ran: boolean;
+  clinics: ClinicSweepResult;
+}
+
+/**
+ * Точка входа планировщика: один проход рассылки на всё приложение.
+ *
+ * Тик приходит снаружи (GitHub Actions, внешний пингер), и приходит он не по
+ * линейке: задержавшийся запуск легко накладывается на следующий. Оба запроса
+ * увидели бы одну и ту же запись неотправленной — `reminder_sent_at`
+ * проставляется только после ответа WhatsApp, — и пациент получил бы два
+ * одинаковых напоминания. Замок берётся попыткой, а не ожиданием: опоздавшему
+ * тику нечего делать, работа уже идёт.
+ *
+ * Advisory-lock живёт в транзакции и снимается вместе с ней, поэтому упавший
+ * проход не оставляет заблокированной рассылку. Без базы (память, тесты)
+ * конкурентных инстансов нет, и проход идёт напрямую.
+ */
+export async function runReminderSweep(now = new Date()): Promise<ReminderSweep> {
+  if (!hasDatabase()) {
+    return { ran: true, clinics: await sendDueRemindersForAllClinics(now) };
+  }
+
+  return transaction(async (client) => {
+    const lock = await client.query<{ locked: boolean }>(
+      "select pg_try_advisory_xact_lock($1) as locked",
+      [SWEEP_LOCK_KEY],
+    );
+    if (!lock.rows[0]?.locked) return { ran: false, clinics: [] };
+    return { ran: true, clinics: await sendDueRemindersForAllClinics(now) };
+  });
 }
