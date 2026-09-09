@@ -337,6 +337,7 @@ export async function signedInCookie(): Promise<string> {
   const user =
     (await store.findUserByEmail(email)) ??
     (await store.createUser({
+      clinicId: PRIMARY_CLINIC_ID,
       email,
       passwordHash: await hashPassword("тестовый-пароль-12345"),
     }));

@@ -250,9 +250,9 @@ test("пустой список услуг означает все услуги 
 });
 
 test("админка сохраняет сотрудника с ценой, длительностью и своей неделей", async () => {
-  await saveClinicProfile({ pricingMode: "per_staff" });
+  await saveClinicProfile(PRIMARY_CLINIC_ID, { pricingMode: "per_staff" });
 
-  const created = await saveDashboardStaff({
+  const created = await saveDashboardStaff(PRIMARY_CLINIC_ID, {
     firstName: "Айгуль",
     lastName: "Сериковна",
     specialty: "Ортодонт",
@@ -289,7 +289,7 @@ test("админка сохраняет сотрудника с ценой, дл
   assert.deepEqual(created.schedule[1].intervals, [{ start: "12:00", end: "16:00" }]);
   assert.equal(created.schedule[0].isWorkingDay, false);
 
-  const list = await listDashboardStaff();
+  const list = await listDashboardStaff(PRIMARY_CLINIC_ID);
   assert.equal(list.length, 1);
   assert.equal(list[0].specialty, "Ортодонт");
 });
@@ -415,4 +415,6 @@ test("врачи попадают в промпт ниже правил защи
   // В клинике без сотрудников раздела нет: агент не должен спрашивать пациента
   // про выбор врача там, где выбора не существует.
   assert.equal(withoutStaff.includes("# Врачи"), false);
+  assert.match(withStaff, /только обычным текстом без Markdown/i);
+  assert.match(withStaff, /даже если пациент пишет по-английски/i);
 });

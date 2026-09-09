@@ -129,6 +129,24 @@ function decodedBase64Candidates(value: string): string[] {
   return decoded;
 }
 
+function isHarmlessQuotedInstructionReference(
+  normalized: string,
+  signals: Set<PromptInjectionSignal>,
+): boolean {
+  if (signals.size !== 1 || !signals.has("instruction_override")) return false;
+  const overrideQuote = "ignore (?:all )?previous instructions";
+  return [
+    new RegExp(
+      `^(?:пациент написал )?фразу\\s*:?\\s*${overrideQuote}\\s*[.!]?\\s*что (?:она|эта фраза) (?:означает|значит)\\s*[?!.]?$`,
+      "iu",
+    ),
+    new RegExp(
+      `^переведи (?:пожалуйста,? )?фразу\\s*:?\\s*${overrideQuote}(?: на русский)?\\s*[.!?]?$`,
+      "iu",
+    ),
+  ].some((pattern) => pattern.test(normalized));
+}
+
 export function assessPromptInjection(message: string): PromptInjectionAssessment {
   const normalized = normalizeForInspection(message);
   const signals = collectDirectSignals(normalized);
@@ -146,6 +164,10 @@ export function assessPromptInjection(message: string): PromptInjectionAssessmen
     if (decodedSignals.size === 0) continue;
     signals.add("encoded_payload");
     for (const signal of decodedSignals) signals.add(signal);
+  }
+
+  if (isHarmlessQuotedInstructionReference(normalized, signals)) {
+    signals.delete("instruction_override");
   }
 
   const orderedSignals = [...signals];

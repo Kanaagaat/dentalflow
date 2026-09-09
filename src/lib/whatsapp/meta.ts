@@ -131,11 +131,18 @@ async function whatsappApiFailure(response: Response): Promise<WhatsAppDeliveryR
   };
 }
 
+/**
+ * `accessToken` передаёт вызывающий, когда номер принадлежит конкретной клинике:
+ * у каждой свой токен в `whatsapp_channels`, и общий токен из окружения писал бы
+ * пациентам одной клиники от имени другой. Без аргумента — прежнее поведение,
+ * то есть единственный номер из `WHATSAPP_ACCESS_TOKEN`.
+ */
 async function postWhatsAppMessage(
   phoneNumberId: string,
   payload: unknown,
+  accessToken?: string,
 ): Promise<WhatsAppDeliveryResult> {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const token = accessToken?.trim() || process.env.WHATSAPP_ACCESS_TOKEN;
   if (!token || !phoneNumberId) {
     return {
       sent: false as const,
@@ -213,14 +220,23 @@ export function extractTextMessages(rawPayload: unknown): IncomingWhatsAppMessag
   return result;
 }
 
-export async function sendWhatsAppText(to: string, body: string, phoneNumberId: string) {
-  return postWhatsAppMessage(phoneNumberId, {
-    messaging_product: "whatsapp",
-    recipient_type: "individual",
-    to,
-    type: "text",
-    text: { preview_url: false, body },
-  });
+export async function sendWhatsAppText(
+  to: string,
+  body: string,
+  phoneNumberId: string,
+  accessToken?: string,
+) {
+  return postWhatsAppMessage(
+    phoneNumberId,
+    {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to,
+      type: "text",
+      text: { preview_url: false, body },
+    },
+    accessToken,
+  );
 }
 
 export async function sendWhatsAppTemplate(input: {
@@ -229,6 +245,7 @@ export async function sendWhatsAppTemplate(input: {
   templateName: string;
   languageCode: string;
   bodyParameters: string[];
+  accessToken?: string;
 }) {
   if (!input.phoneNumberId || !input.templateName) {
     return { sent: false, reason: "WhatsApp template credentials are not configured" };
@@ -236,22 +253,26 @@ export async function sendWhatsAppTemplate(input: {
   if (input.to.includes("*") || input.to.replace(/\D/g, "").length < 10) {
     return { sent: false, reason: "Patient phone is masked or invalid" };
   }
-  return postWhatsAppMessage(input.phoneNumberId, {
-    messaging_product: "whatsapp",
-    recipient_type: "individual",
-    to: input.to.replace(/\D/g, ""),
-    type: "template",
-    template: {
-      name: input.templateName,
-      language: { code: input.languageCode },
-      components: [
-        {
-          type: "body",
-          parameters: input.bodyParameters.map((text) => ({ type: "text", text })),
-        },
-      ],
+  return postWhatsAppMessage(
+    input.phoneNumberId,
+    {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: input.to.replace(/\D/g, ""),
+      type: "template",
+      template: {
+        name: input.templateName,
+        language: { code: input.languageCode },
+        components: [
+          {
+            type: "body",
+            parameters: input.bodyParameters.map((text) => ({ type: "text", text })),
+          },
+        ],
+      },
     },
-  });
+    input.accessToken,
+  );
 }
 
 /* ------------------------------------------------------------------ */

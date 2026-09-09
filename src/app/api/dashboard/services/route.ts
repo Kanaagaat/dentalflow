@@ -4,14 +4,14 @@ import { listDashboardServices, saveDashboardService } from "@/lib/dashboard-cat
 import { requireSession } from "@/lib/auth/guard"
 
 export async function GET(request: Request) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  return NextResponse.json(await listDashboardServices())
+  return NextResponse.json(await listDashboardServices(user.clinicId))
 }
 
 export async function POST(request: NextRequest) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const parsed = serviceInputSchema.safeParse(await request.json())
@@ -22,6 +22,6 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const created = await saveDashboardService(parsed.data)
+  const created = await saveDashboardService(user.clinicId, parsed.data)
   return NextResponse.json(created, { status: 201 })
 }

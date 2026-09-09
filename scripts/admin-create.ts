@@ -3,6 +3,10 @@
  *
  * Пароль спрашивается интерактивно и никогда не берётся из аргументов командной
  * строки: аргументы видны в списке процессов и остаются в истории оболочки.
+ *
+ * Клиника задаётся переменной `CLINIC_ID`; без неё берётся основная. Так команда
+ * заводит администратора и первой клинике, и второй, не спрашивая лишнего у тех,
+ * у кого клиника одна.
  */
 
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
@@ -35,7 +39,11 @@ async function main() {
     return;
   }
 
-  await bootstrapClinic(PRIMARY_CLINIC_ID);
+  const clinicId = process.env.CLINIC_ID?.trim() || PRIMARY_CLINIC_ID;
+  await bootstrapClinic(clinicId);
+  if (clinicId !== PRIMARY_CLINIC_ID) {
+    console.log(color.dim(`Клиника: ${clinicId}`));
+  }
 
   // Неинтерактивный режим для CI и автоматизации: пароль читается из окружения,
   // а не из аргумента командной строки — аргументы видны в списке процессов.
@@ -70,6 +78,7 @@ async function main() {
       return;
     }
     const created = await authStore().createUser({
+      clinicId,
       email,
       passwordHash: await hashPassword(password),
       role: "owner",
@@ -111,6 +120,7 @@ async function main() {
     }
 
     const user = await authStore().createUser({
+      clinicId,
       email,
       passwordHash: await hashPassword(password),
       role: "owner",

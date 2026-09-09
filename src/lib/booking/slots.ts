@@ -41,6 +41,17 @@ function timeZoneOffset(date: Date, timeZone: string): number {
   return localAsUtc - date.getTime();
 }
 
+/**
+ * `2026-09-15` + `14:30` в часовом поясе клиники — момент времени.
+ *
+ * Экспортируется для формы «Добавить запись»: администратор вводит местное
+ * время клиники, а браузер может стоять в другом поясе. Сборка метки на клиенте
+ * ставила бы приём в календарь со сдвигом на разницу поясов.
+ */
+export function clinicDateTime(date: string, time: string, timeZone: string): Date {
+  return zonedDate(date, time, timeZone);
+}
+
 function zonedDate(date: string, time: string, timeZone: string): Date {
   const [year, month, day] = date.split("-").map(Number);
   const [hour, minute] = time.split(":").map(Number);
@@ -244,4 +255,180 @@ export async function listAvailableSlots(
   // Порядок всегда хронологический: первый проход мог поставить более позднее
   // время второго врача раньше, а пациент читает список как «ближайшее сверху».
   return slots.toSorted((left, right) => left.startsAt.localeCompare(right.startsAt));
+}
+
+/**
+ * Годится ли выбранное администратором время для записи.
+ *
+ * `listAvailableSlots` предлагает время само; здесь время приходит извне — его
+ * выбрал человек в форме «Добавить запись». Проверки те же самые, поэтому и
+ * живут рядом: рабочий день врача, перерыв, отпуска и блокировки, занятое время.
+ *
+ * Пересечение всё равно ловит ограничение базы — админка и вебхук пишут
+ * параллельно, и между `select` и `insert` остаётся окно. Эта проверка нужна
+ * не вместо него, а до него: она называет причину по-русски, тогда как база
+ * умеет только отказать.
+ */
+export interface SlotCheckInput {
+  staffId?: string | null;
+  serviceId: string;
+  startsAt: string;
+  endsAt: string;
+}
+
+export type SlotCheck = { ok: true } | { ok: false; reason: string };
+
+export async function checkAppointmentSlot(
+  clinicId: string,
+  input: SlotCheckInput,
+): Promise<SlotCheck> {
+  const start = new Date(input.startsAt);
+  const end = new Date(input.endsAt);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return { ok: false, reason: "Некорректная дата или время приёма." };
+  }
+  if (end.getTime() <= start.getTime()) {
+    return { ok: false, reason: "Приём заканчивается раньше, чем начинается." };
+  }
+
+  const [clinic, rules, allAppointments, exceptions, allStaff, services] =
+    await Promise.all([
+      dentalRepository.getClinic(clinicId),
+      dentalRepository.listAvailability(clinicId),
+      dentalRepository.listAppointments(clinicId),
+      dentalRepository.listAvailabilityExceptions(clinicId),
+      dentalRepository.listStaff(clinicId),
+      dentalRepository.listServices(clinicId),
+    ]);
+
+  if (!services.some((item) => item.id === input.serviceId)) {
+    return { ok: false, reason: "Услуга не найдена в каталоге клиники." };
+  }
+
+  const activeStaff = allStaff.filter((item) => item.isActive);
+  let provider: StaffMember | null = null;
+  if (input.staffId) {
+    const requested = allStaff.find((item) => item.id === input.staffId);
+    if (!requested) return { ok: false, reason: "Врач не найден в этой клинике." };
+    if (!requested.isActive) {
+      return { ok: false, reason: "Врач отключён — записать к нему нельзя." };
+    }
+    if (!staffProvidesService(requested, input.serviceId)) {
+      return { ok: false, reason: `${staffLabel(requested)} не оказывает эту услугу.` };
+    }
+    provider = requested;
+  } else if (activeStaff.length > 0) {
+    // Врачи заведены, значит у каждого своё расписание и свой календарь. Без
+    // выбранного врача запись заняла бы всю клинику и закрыла бы время всем.
+    return { ok: false, reason: "Выберите врача: в клинике заведены сотрудники." };
+  }
+
+  const key = dateKey(start, clinic.timezone);
+  // Приём, переходящий через полночь по времени клиники, расписанием дня не
+  // описывается — правило заканчивается вместе с днём.
+  if (dateKey(new Date(end.getTime() - 1), clinic.timezone) !== key) {
+    return { ok: false, reason: "Приём не должен переходить на следующий день." };
+  }
+
+  const weekday = new Date(`${key}T12:00:00Z`).getUTCDay();
+  const dayExceptions = exceptions.filter(
+    (item) => item.startDate <= key && item.endDate >= key,
+  );
+  const closed = dayExceptions.find(
+    (item) => item.type === "vacation" || item.type === "day_off",
+  );
+  if (closed) {
+    return {
+      ok: false,
+      reason: closed.reason
+        ? `В этот день клиника не принимает: ${closed.reason}.`
+        : "В этот день клиника не принимает.",
+    };
+  }
+
+  // Смещение считается от начала дня клиники, а не от UTC: иначе приём в 09:00
+  // по Алматы проверялся бы против правила, записанного в местных часах.
+  const dayStart = zonedDate(key, "00:00", clinic.timezone).getTime();
+  const startMinutes = Math.round((start.getTime() - dayStart) / 60_000);
+  const endMinutes = Math.round((end.getTime() - dayStart) / 60_000);
+
+  const rule = staffDayRule(provider, rules, weekday);
+  const periods: Array<{ start: number; end: number; respectsBreak: boolean }> = [];
+  if (rule?.enabled) {
+    periods.push({
+      start: minutes(rule.startTime),
+      end: minutes(rule.endTime),
+      respectsBreak: true,
+    });
+  }
+  for (const exception of dayExceptions) {
+    if (exception.type === "extra_hours" && exception.startTime && exception.endTime) {
+      periods.push({
+        start: minutes(exception.startTime),
+        end: minutes(exception.endTime),
+        respectsBreak: false,
+      });
+    }
+  }
+
+  const period = periods.find(
+    (item) => startMinutes >= item.start && endMinutes <= item.end,
+  );
+  if (!period) {
+    const working = rule?.enabled
+      ? ` Рабочие часы: ${rule.startTime}–${rule.endTime}.`
+      : "";
+    return {
+      ok: false,
+      reason: provider
+        ? `${staffLabel(provider)} в это время не принимает.${working}`
+        : `Клиника в это время не работает.${working}`,
+    };
+  }
+
+  if (
+    period.respectsBreak &&
+    rule?.breakStart &&
+    rule.breakEnd &&
+    startMinutes < minutes(rule.breakEnd) &&
+    endMinutes > minutes(rule.breakStart)
+  ) {
+    return {
+      ok: false,
+      reason: `Приём попадает на перерыв ${rule.breakStart}–${rule.breakEnd}.`,
+    };
+  }
+
+  const blocked = dayExceptions.find((item) => {
+    if (item.type !== "time_block" || !item.startTime || !item.endTime) return false;
+    return startMinutes < minutes(item.endTime) && endMinutes > minutes(item.startTime);
+  });
+  if (blocked) {
+    return {
+      ok: false,
+      reason: blocked.reason
+        ? `Время закрыто: ${blocked.reason}.`
+        : `Время закрыто с ${blocked.startTime} до ${blocked.endTime}.`,
+    };
+  }
+
+  // Занятое время считается по врачу — так же, как исключающее ограничение в
+  // базе. Запись без врача занимает всю клинику: такие остались от времён, когда
+  // сотрудников ещё не заводили.
+  const busy = allAppointments.filter((item) => {
+    if (item.status !== "confirmed") return false;
+    if (!provider) return true;
+    return !item.staffId || item.staffId === provider.id;
+  });
+  const conflict = busy.find((item) => overlaps(start, end, item.startsAt, item.endsAt));
+  if (conflict) {
+    const at = new Intl.DateTimeFormat("ru-RU", {
+      timeZone: clinic.timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(conflict.startsAt));
+    return { ok: false, reason: `Это время уже занято: приём в ${at}.` };
+  }
+
+  return { ok: true };
 }

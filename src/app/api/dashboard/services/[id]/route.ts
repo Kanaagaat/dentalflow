@@ -7,7 +7,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params
@@ -19,7 +19,7 @@ export async function PATCH(
     )
   }
 
-  const existing = (await listDashboardServices()).find((item) => item.id === id)
+  const existing = (await listDashboardServices(user.clinicId)).find((item) => item.id === id)
   if (!existing) {
     return NextResponse.json({ error: "Услуга не найдена." }, { status: 404 })
   }
@@ -27,6 +27,7 @@ export async function PATCH(
   // Частичная правка применяется поверх текущей услуги: PATCH с одним полем не
   // должен обнулить цену и длительность остальных.
   const updated = await saveDashboardService(
+    user.clinicId,
     {
       name: parsed.data.name ?? existing.name,
       description: parsed.data.description ?? existing.description,

@@ -16,6 +16,7 @@ import {
 } from "@/lib/agent/booking-dialog";
 import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
+import { formatPatientFacingText } from "@/lib/agent/response-text";
 import { createSafeFallbackReply, getSafetyReason } from "@/lib/agent/safe-fallback";
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { slotLabelWithStaff } from "@/lib/staff/roster";
@@ -443,6 +444,13 @@ async function generateModelReply(
   conversation: Conversation,
 ): Promise<AgentReply> {
   try {
+    // Не оставляем на экране устаревшее «Новый запрос» или намерение прошлого
+    // сообщения. Любой реально вызванный инструмент заменит эту метку точнее.
+    await dentalRepository.updateConversationIntent(
+      input.clinicId,
+      input.conversationId,
+      "Обращение пациента",
+    );
     const agent = await createDentalAgent({
       clinicId: input.clinicId,
       conversationId: input.conversationId,
@@ -455,7 +463,7 @@ async function generateModelReply(
       abortSignal: AbortSignal.timeout(20_000),
     });
     const after = await dentalRepository.getConversation(input.clinicId, input.conversationId);
-    const text = result.text.trim();
+    const text = formatPatientFacingText(result.text);
     if (!text || containsProtectedPromptMaterial(text)) {
       if (after?.status !== "human_active") {
         await dentalRepository.markHandoff(
@@ -471,11 +479,15 @@ async function generateModelReply(
         handoff: true,
       };
     }
+    const offeredSlots = after?.bookingDraft?.selectedStartsAt
+      ? undefined
+      : after?.bookingDraft?.offeredSlots;
     return {
       text,
       mode: "ai",
       intent: after?.intent ?? "Обращение пациента",
       handoff: after?.status === "waiting_human" || after?.status === "human_active",
+      slots: offeredSlots?.length ? offeredSlots : undefined,
     };
   } catch (error) {
     const status = getAIModelStatus();

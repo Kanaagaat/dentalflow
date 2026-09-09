@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { CalendarClock, Pencil, List, Table } from "lucide-react"
+import { CalendarClock, Pencil, List, Plus, Table } from "lucide-react"
 import type {
   Appointment,
   AvailabilityException,
@@ -28,6 +28,7 @@ import {
   localDateKey,
 } from "../format"
 import { MonthCalendar } from "./MonthCalendar"
+import { NewAppointmentForm } from "./NewAppointmentForm"
 import styles from "./AppointmentsPanel.module.css"
 
 type ViewMode = "table" | "list"
@@ -159,6 +160,8 @@ export function AppointmentsPanel({
   )
   const [view, setView] = useState<ViewMode>("table")
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [isAdding, setIsAdding] = useState(false)
+  const [justCreatedId, setJustCreatedId] = useState<string | null>(null)
 
   const all = data ? [...data].sort(byStart) : []
 
@@ -183,12 +186,31 @@ export function AppointmentsPanel({
     replace((data ?? []).map((item) => (item.id === updated.id ? updated : item)))
   }
 
+  function addAppointment(created: Appointment) {
+    replace([...(data ?? []), created])
+    setIsAdding(false)
+    setJustCreatedId(created.id)
+    // Открываем день новой записи: иначе она теряется среди всех остальных, и
+    // непонятно, сохранилась ли она вообще.
+    setSelectedDate(localDateKey(created.start))
+  }
+
   return (
     <Panel
       title="Записи пациентов"
       description="Выберите день в календаре, чтобы посмотреть его записи."
       action={
-        <div className={styles.viewToggle} role="group" aria-label="Вид записей">
+        <div className={styles.panelActions}>
+          <Button
+            icon={<Plus size={18} aria-hidden="true" />}
+            onClick={() => {
+              setJustCreatedId(null)
+              setIsAdding((previous) => !previous)
+            }}
+          >
+            {isAdding ? "Скрыть форму" : "Добавить запись"}
+          </Button>
+          <div className={styles.viewToggle} role="group" aria-label="Вид записей">
           <button
             type="button"
             className={view === "table" ? styles.toggleActive : styles.toggle}
@@ -207,9 +229,24 @@ export function AppointmentsPanel({
             <List size={16} aria-hidden="true" />
             Список
           </button>
+          </div>
         </div>
       }
     >
+      {isAdding ? (
+        <NewAppointmentForm
+          defaultDate={selectedDate}
+          onCreated={addAppointment}
+          onCancel={() => setIsAdding(false)}
+        />
+      ) : null}
+
+      {justCreatedId ? (
+        <p className={styles.created} role="status">
+          Запись создана и подтверждена — время в календаре занято.
+        </p>
+      ) : null}
+
       <div className={styles.layout}>
         <div className={styles.calendarSlot}>
           <MonthCalendar

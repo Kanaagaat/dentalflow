@@ -1,0 +1,52 @@
+# Планировщик напоминаний.
+#
+# На Vercel Hobby cron запускается не чаще раза в сутки, а напоминание за 1–2
+# часа до приёма нужно отправлять в конкретную минуту — раз в сутки его просто
+# некому послать. Поэтому тик приходит отсюда, а `vercel.json` остаётся резервом.
+#
+# Интервал выбран под бесплатные 2000 минут GitHub Actions: каждый запуск
+# тарифицируется как минимум минутой, поэтому тик идёт раз в 20 минут и только в
+# те часы, когда напоминание вообще может понадобиться (07:00–22:00 по Алматы =
+# 02:00–17:00 UTC). Получается ~1460 минут в месяц.
+#
+# Точность: пациент получает напоминание не раньше момента «за N часов» и не
+# позже чем через 20 минут после него, плюс собственная задержка планировщика
+# GitHub (обычно минуты, под нагрузкой — больше). Нужна минута в минуту —
+# смотрите README, раздел «Напоминания»: Vercel Pro или внешний пингер.
+name: Напоминания о записи
+
+on:
+  schedule:
+    - cron: "*/20 2-17 * * *"
+  workflow_dispatch:
+
+# Тик, пришедший пока предыдущий ещё идёт, ждёт своей очереди, а не шлёт второй
+# раз. На стороне приложения тот же случай закрыт advisory-lock'ом в базе.
+concurrency:
+  group: reminders
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Запустить рассылку
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          REMINDERS_URL: ${{ vars.REMINDERS_URL || 'https://dentalflow-five-zeta.vercel.app/api/reminders/run' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::Секрет CRON_SECRET не задан в настройках репозитория"
+            exit 1
+          fi
+          status=$(curl -sS --max-time 60 --retry 2 --retry-delay 5 \
+            -o response.json -w '%{http_code}' \
+            -H "authorization: Bearer $CRON_SECRET" \
+            "$REMINDERS_URL")
+          cat response.json
+          echo
+          if [ "$status" != "200" ]; then
+            echo "::error::$REMINDERS_URL ответил $status"
+            exit 1
+          fi

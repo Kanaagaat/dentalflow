@@ -123,3 +123,23 @@ export const conversationReplySchema = z
   .refine((value) => Boolean(value.text?.trim()) !== Boolean(value.messageId), {
     message: "Укажите либо текст ответа, либо черновик агента.",
   })
+
+/**
+ * Ручная запись из админки.
+ *
+ * Дата и время приходят раздельно и в часовом поясе клиники, а не готовой
+ * меткой UTC: браузер администратора может стоять в другом поясе, и запись,
+ * собранная на клиенте, встала бы в календарь на несколько часов мимо.
+ */
+export const appointmentInputSchema = z.object({
+  patientName: z.string().trim().min(2).max(200),
+  patientPhone: z.string().trim().min(5).max(40),
+  serviceId: z.string().min(1).max(200),
+  /** null — сотрудники в клинике не заведены, приём занимает всю клинику. */
+  staffId: z.string().min(1).max(200).nullable().optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  time: z.string().regex(/^\d{2}:\d{2}$/),
+  /** Пусто — берётся длительность услуги, у врача может быть своя. */
+  durationMinutes: z.number().int().min(15).max(240).optional(),
+  notes: z.string().trim().max(2000).optional(),
+})

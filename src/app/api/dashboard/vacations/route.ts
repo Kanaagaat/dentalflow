@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import type { VacationPeriod } from "@/lib/types";
 import type { AvailabilityException } from "@/lib/domain-types";
 import { requireSession } from "@/lib/auth/guard"
@@ -22,17 +21,17 @@ function toVacation(item: AvailabilityException): VacationPeriod {
 }
 
 export async function GET(request: Request) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const vacations = (await dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID))
+  const vacations = (await dentalRepository.listAvailabilityExceptions(user.clinicId))
     .filter((item) => item.type === "vacation")
     .map(toVacation);
   return NextResponse.json(vacations);
 }
 
 export async function POST(request: Request) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const parsed = vacationSchema.safeParse(await request.json());
@@ -49,7 +48,7 @@ export async function POST(request: Request) {
   if (durationDays > 180) {
     return NextResponse.json({ error: "Один период не может быть длиннее 180 дней." }, { status: 400 });
   }
-  const created = await dentalRepository.addAvailabilityException(PRIMARY_CLINIC_ID, {
+  const created = await dentalRepository.addAvailabilityException(user.clinicId, {
     type: "vacation",
     startDate,
     endDate,

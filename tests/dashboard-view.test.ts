@@ -37,17 +37,17 @@ async function conversationWaitingSince(id: string, lastMessageAt: string) {
 test("обращение без ответа двое суток считается потерянным", async () => {
   await conversationWaitingSince("wa_lost", THREE_DAYS_AGO);
 
-  const conversations = await listDashboardConversations();
+  const conversations = await listDashboardConversations(PRIMARY_CLINIC_ID);
   assert.equal(conversations.find((item) => item.id === "wa_lost")?.status, "lost");
 
-  const overview = await getDashboardOverview();
+  const overview = await getDashboardOverview(PRIMARY_CLINIC_ID);
   assert.equal(overview.lostConversationsCount, 1);
 });
 
 test("свежее обращение потерянным не считается", async () => {
   await conversationWaitingSince("wa_fresh", new Date().toISOString());
 
-  const overview = await getDashboardOverview();
+  const overview = await getDashboardOverview(PRIMARY_CLINIC_ID);
   assert.equal(overview.lostConversationsCount, 0);
 });
 
@@ -59,16 +59,16 @@ test("диалог, где последним ответила клиника, �
   });
   backdate("wa_answered", THREE_DAYS_AGO);
 
-  const overview = await getDashboardOverview();
+  const overview = await getDashboardOverview(PRIMARY_CLINIC_ID);
   assert.equal(overview.lostConversationsCount, 0);
 });
 
 test("метрика меняется вместе с данными, а не остаётся константой", async () => {
   // Прежняя реализация возвращала жёстко зашитую шестёрку при любых данных.
-  const empty = await getDashboardOverview();
+  const empty = await getDashboardOverview(PRIMARY_CLINIC_ID);
   await conversationWaitingSince("wa_lost_1", THREE_DAYS_AGO);
   await conversationWaitingSince("wa_lost_2", THREE_DAYS_AGO);
-  const filled = await getDashboardOverview();
+  const filled = await getDashboardOverview(PRIMARY_CLINIC_ID);
 
   assert.equal(empty.lostConversationsCount, 0);
   assert.equal(filled.lostConversationsCount, 2);

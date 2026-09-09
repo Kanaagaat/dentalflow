@@ -13,7 +13,8 @@
     "admin:password": "node --import tsx scripts/admin-password.ts",
     "whatsapp:doctor": "node --import tsx scripts/whatsapp-doctor.ts",
     "whatsapp:token": "node --import tsx scripts/whatsapp-token.ts",
-    "whatsapp:register": "node --import tsx scripts/whatsapp-register.ts"
+    "whatsapp:register": "node --import tsx scripts/whatsapp-register.ts",
+    "clinic:add": "node --import tsx scripts/clinic-add.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.60",

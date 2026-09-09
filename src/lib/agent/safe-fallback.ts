@@ -60,6 +60,11 @@ const SERVICE_LIST_PATTERNS = [
   /кызметтер/u,
   /не\s+емдейсиз/u,
 ];
+const HOW_TO_BOOK_PATTERNS = [
+  /как\s+(?:мне\s+)?запис/u,
+  /калай\s+(?:кабылдауга\s+)?жазыл/u,
+  /how\s+(?:can\s+i\s+)?book/u,
+];
 
 function normalize(value: string, vocabulary: string[] = []) {
   return normalizePatientMessage(value, vocabulary).canonical;
@@ -166,17 +171,55 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     };
   }
 
+  if (!service && UNKNOWN_DENTAL_TOPICS.some((topic) => normalized.includes(normalize(topic)))) {
+    const active = services.filter((item) => item.isActive);
+    return {
+      text: kazakh
+        ? `Бұл қызметті клиникадан таппадым. Қазір қолжетімді қызметтер: ${active.map((item) => item.name).join(", ")}. Қайсысы туралы айтып берейін?`
+        : `Не нашёл эту услугу в клинике. Сейчас доступны: ${active.map((item) => item.name).join(", ")}. О какой рассказать подробнее?`,
+      mode: "safe_fallback",
+      intent: "Услуга не настроена",
+      handoff: false,
+    };
+  }
+
   const asksBooking = BOOKING_WORDS.some((word) => normalized.includes(word));
   if (asksBooking) {
+    const active = services.filter((item) => item.isActive);
+    const asksHowToBook = HOW_TO_BOOK_PATTERNS.some((pattern) => pattern.test(normalized));
+    if (!service && asksHowToBook) {
+      return {
+        text: active.length
+          ? kazakh
+            ? `Жазылу үшін қажетті қызметті жазыңыз. Қазір қолжетімді:\n${active.map((item) => `• ${item.name}`).join("\n")}`
+            : `Чтобы записаться, напишите нужную услугу. Сейчас доступны:\n${active.map((item) => `• ${item.name}`).join("\n")}`
+          : kazakh
+            ? "Қазір қызметтер тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
+            : "Сейчас список услуг недоступен. Передаю запрос администратору.",
+        mode: "safe_fallback",
+        intent: "Выбор услуги для записи",
+        handoff: active.length === 0,
+      };
+    }
     const bookingService =
       service ??
-      services.find((item) => item.id === "service_consultation" && item.isActive) ??
-      services.find((item) => item.isActive);
+      active.find((item) => item.id === "service_consultation") ??
+      active[0];
+    if (!bookingService) {
+      return {
+        text: kazakh
+          ? "Қазір қызметтер тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
+          : "Сейчас список услуг недоступен. Передаю запрос администратору.",
+        mode: "safe_fallback",
+        intent: "Запись на приём",
+        handoff: true,
+      };
+    }
     const duration = bookingService?.durationMinutes ?? 60;
     const clinic = fallbackClinic;
     const providers = staff.filter((item) => item.isActive).length;
     const slots = (await listAvailableSlots(clinicId, duration, 5, undefined, {
-      serviceId: bookingService?.id ?? null,
+      serviceId: bookingService.id,
     })).map((slot) => ({
       ...slot,
       label: slotLabelWithStaff(
@@ -194,7 +237,7 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
           ? "Жақын күндерге бос уақыт табылмады. Сұрауды әкімшіге жіберемін."
           : "Свободных интервалов на ближайшие дни не найдено. Передаю запрос администратору.",
       mode: "safe_fallback",
-      intent: bookingService ? `Запись: ${bookingService.name}` : "Запись на приём",
+      intent: `Запись: ${bookingService.name}`,
       handoff: slots.length === 0,
       slots,
     };
@@ -251,18 +294,6 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
         : `Сейчас доступны:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}\n\nО какой услуге рассказать подробнее?`,
       mode: "safe_fallback",
       intent: "Список услуг",
-      handoff: false,
-    };
-  }
-
-  if (UNKNOWN_DENTAL_TOPICS.some((topic) => normalized.includes(normalize(topic)))) {
-    const active = services.filter((item) => item.isActive);
-    return {
-      text: kazakh
-        ? `Бұл қызметті клиника каталогынан таппадым. Қазір қолжетімді қызметтер: ${active.map((item) => item.name).join(", ")}. Қайсысы туралы айтып берейін?`
-        : `Не нашёл эту услугу в каталоге клиники. Сейчас доступны: ${active.map((item) => item.name).join(", ")}. О какой рассказать подробнее?`,
-      mode: "safe_fallback",
-      intent: "Услуга не настроена",
       handoff: false,
     };
   }

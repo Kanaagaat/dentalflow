@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loadAppointmentLookup, mapCoreAppointment } from "@/lib/dashboard-view";
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { requireSession } from "@/lib/auth/guard"
 
 const patchSchema = z
@@ -16,7 +15,7 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { denied } = await requireSession(request)
+  const { user, denied } = await requireSession(request)
   if (denied) return denied
 
   const { id } = await params;
@@ -25,11 +24,11 @@ export async function PATCH(
     return NextResponse.json({ error: "Проверьте заметку или статус записи." }, { status: 400 });
   }
   try {
-    const appointment = await dentalRepository.updateAppointment(PRIMARY_CLINIC_ID, id, {
+    const appointment = await dentalRepository.updateAppointment(user.clinicId, id, {
       ...parsed.data,
       notes: parsed.data.notes === "" ? null : parsed.data.notes,
     });
-    return NextResponse.json(mapCoreAppointment(appointment, await loadAppointmentLookup()));
+    return NextResponse.json(mapCoreAppointment(appointment, await loadAppointmentLookup(user.clinicId)));
   } catch {
     return NextResponse.json({ error: "Запись не найдена." }, { status: 404 });
   }
