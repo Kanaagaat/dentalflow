@@ -294,6 +294,9 @@ export function demoClinicData(): ClinicData {
     availability,
     availabilityExceptions,
     appointments,
+    // Картотека пуста намеренно: список пациентов собирается из записей и
+    // диалогов, и тесты проверяют именно это объединение.
+    patients: [],
     conversations,
     agentSettings: [agentSettings],
   };

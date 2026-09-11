@@ -200,6 +200,31 @@ exception
   when duplicate_object then null;
 end $$;
 
+-- Картотека пациентов.
+--
+-- Таблица хранит только то, что владелец завёл руками: имя, номер, дату
+-- рождения и внутреннюю заметку. Люди, известные клинике по записям и диалогам,
+-- здесь не дублируются — список для админки собирается объединением, иначе
+-- картотека расходилась бы с расписанием при каждой отмене.
+--
+-- Уникальность по (clinic_id, phone_key), а не по phone: один и тот же человек
+-- приходит как «8 700 …» от владельца и как «7700…» из WhatsApp, и это должна
+-- быть одна карточка. Ключ считает приложение — phoneKey() в src/lib/data/phone.ts.
+create table if not exists patients (
+  id         text primary key,
+  clinic_id  text not null references clinics(id) on delete cascade,
+  name       text not null,
+  phone      text not null,
+  phone_key  text not null,
+  birth_date date,
+  notes      text,
+  source     text not null check (source in ('manual', 'whatsapp', 'simulator')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (clinic_id, phone_key)
+);
+create index if not exists patients_clinic_name_idx on patients (clinic_id, name);
+
 create table if not exists clinic_settings (
   clinic_id           text primary key references clinics(id) on delete cascade,
   mode                text not null default 'draft' check (mode in ('draft', 'automatic', 'paused')),

@@ -77,6 +77,32 @@ export function formatDaysCount(days: number): string {
 }
 
 /** «7 сентября, пн» */
+const birthDateFormatter = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+})
+
+/** «14 марта 1988 · 38 лет» — дата рождения с возрастом на сегодня. */
+export function formatBirthDate(isoDate: string, now: Date = new Date()): string {
+  const value = new Date(`${isoDate}T00:00:00`)
+  if (Number.isNaN(value.getTime())) return isoDate
+
+  let age = now.getFullYear() - value.getFullYear()
+  const hadBirthday =
+    now.getMonth() > value.getMonth() ||
+    (now.getMonth() === value.getMonth() && now.getDate() >= value.getDate())
+  if (!hadBirthday) age -= 1
+
+  const date = birthDateFormatter.format(value)
+  if (age < 0 || age > 120) return date
+  return `${date} · ${age} ${plural(age, "год", "года", "лет")}`
+}
+
+export function formatVisitsCount(count: number): string {
+  return `${count} ${plural(count, "запись", "записи", "записей")}`
+}
+
 export function formatDateLabel(isoDate: string): string {
   const value = new Date(`${isoDate}T00:00:00`)
   return `${dayFormatter.format(value)}, ${weekdayFormatter.format(value)}`

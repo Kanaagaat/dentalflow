@@ -77,6 +77,7 @@ export interface ClinicData {
   availability: AvailabilityRule[];
   availabilityExceptions: import("@/lib/domain-types").AvailabilityException[];
   appointments: import("@/lib/domain-types").Appointment[];
+  patients: import("@/lib/domain-types").Patient[];
   conversations: import("@/lib/domain-types").Conversation[];
   agentSettings: AgentSettings[];
 }
@@ -93,6 +94,7 @@ export function emptyClinicData(): ClinicData {
     availability: defaultAvailability(),
     availabilityExceptions: [],
     appointments: [],
+    patients: [],
     conversations: [],
     agentSettings: [defaultAgentSettings()],
   };

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { query, queryOne, transaction } from "@/lib/db/client";
 import { assertSandbox, buildDashboard } from "@/lib/data/memory-repository";
+import { formatPhone, isDialablePhone, phoneKey } from "@/lib/data/phone";
 import {
   defaultAgentSettings,
   defaultAvailability,
@@ -17,6 +18,7 @@ import type {
   DashboardSummary,
   DentalService,
   Message,
+  Patient,
   ServiceReferral,
   StaffAvailabilityRule,
   StaffMember,
@@ -28,6 +30,8 @@ import type {
   NewAppointment,
   NewAvailabilityException,
   NewMessage,
+  NewPatient,
+  PatientPatch,
 } from "@/lib/data/repository-contract";
 
 /** Postgres отдаёт `timestamptz` объектом Date; домен везде работает с ISO-строкой. */
@@ -352,6 +356,40 @@ const EXCEPTION_COLUMNS = `id, clinic_id, type,
   start_date::text as start_date, end_date::text as end_date,
   start_time::text as start_time, end_time::text as end_time, reason`;
 
+interface PatientRow {
+  id: string;
+  clinic_id: string;
+  name: string;
+  phone: string;
+  phone_key: string;
+  birth_date: Date | string | null;
+  notes: string | null;
+  source: Patient["source"];
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+const PATIENT_COLUMNS = `id, clinic_id, name, phone, phone_key, birth_date, notes,
+  source, created_at, updated_at`;
+
+function toPatient(row: PatientRow): Patient {
+  return {
+    id: row.id,
+    clinicId: row.clinic_id,
+    name: row.name,
+    phone: row.phone,
+    phoneKey: row.phone_key,
+    // `date` приходит объектом Date в часовом поясе сервера: брать ISO целиком
+    // нельзя — у даты рождения нет времени, и сдвиг превратил бы её в соседний
+    // день.
+    birthDate: row.birth_date === null ? null : iso(row.birth_date).slice(0, 10),
+    notes: row.notes,
+    source: row.source,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
 const APPOINTMENT_COLUMNS = `id, clinic_id, service_id, patient_name, patient_phone,
   starts_at, ends_at, status, source, staff_id, notes, reminder_sent_at, created_at`;
 
@@ -370,6 +408,7 @@ const MESSAGE_COLUMNS = `id, clinic_id, conversation_id, role, body, external_id
 
 /** Код нарушения исключающего ограничения в Postgres. */
 const EXCLUSION_VIOLATION = "23P01";
+const UNIQUE_VIOLATION = "23505";
 
 export class PostgresDentalRepository implements DentalRepository {
   async getClinic(clinicId: string): Promise<Clinic> {
@@ -887,6 +926,122 @@ export class PostgresDentalRepository implements DentalRepository {
       grouped.set(row.conversation_id, list);
     }
     return grouped;
+  }
+
+  async listPatients(clinicId: string): Promise<Patient[]> {
+    const rows = await query<PatientRow>(
+      `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 order by name`,
+      [clinicId],
+    );
+    return rows.map(toPatient);
+  }
+
+  async getPatient(clinicId: string, patientId: string): Promise<Patient | null> {
+    const row = await queryOne<PatientRow>(
+      `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 and id = $2`,
+      [clinicId, patientId],
+    );
+    return row ? toPatient(row) : null;
+  }
+
+  async findPatientByPhone(clinicId: string, phone: string): Promise<Patient | null> {
+    const key = phoneKey(phone);
+    if (!key) return null;
+    const row = await queryOne<PatientRow>(
+      `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 and phone_key = $2`,
+      [clinicId, key],
+    );
+    return row ? toPatient(row) : null;
+  }
+
+  async createPatient(
+    clinicId: string,
+    input: NewPatient,
+    source: Patient["source"] = "manual",
+  ): Promise<Patient> {
+    if (!isDialablePhone(input.phone)) {
+      throw new Error("Номер телефона выглядит неполным");
+    }
+    try {
+      const row = await queryOne<PatientRow>(
+        `insert into patients (id, clinic_id, name, phone, phone_key, birth_date,
+                               notes, source)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         returning ${PATIENT_COLUMNS}`,
+        [
+          randomUUID(),
+          clinicId,
+          input.name.trim(),
+          formatPhone(input.phone),
+          phoneKey(input.phone),
+          input.birthDate ?? null,
+          input.notes ?? null,
+          source,
+        ],
+      );
+      if (!row) throw new Error("Не удалось добавить пациента");
+      return toPatient(row);
+    } catch (error) {
+      // Повтор номера ловит ограничение базы, а не проверка приложения: админка
+      // и вебхук пишут параллельно, и «сначала select, потом insert» между ними
+      // оставляет окно на две карточки одного человека.
+      if (error instanceof Error && (error as { code?: string }).code === UNIQUE_VIOLATION) {
+        throw new Error("Пациент с таким номером уже есть");
+      }
+      throw error;
+    }
+  }
+
+  async updatePatient(
+    clinicId: string,
+    patientId: string,
+    patch: PatientPatch,
+  ): Promise<Patient> {
+    if (patch.name !== undefined && !patch.name.trim()) {
+      throw new Error("Имя не может быть пустым");
+    }
+    if (patch.phone !== undefined && !isDialablePhone(patch.phone)) {
+      throw new Error("Номер телефона выглядит неполным");
+    }
+    try {
+      const row = await queryOne<PatientRow>(
+        `update patients set
+           name       = coalesce($3, name),
+           phone      = coalesce($4, phone),
+           phone_key  = coalesce($5, phone_key),
+           birth_date = case when $6::boolean then $7::date else birth_date end,
+           notes      = case when $8::boolean then $9 else notes end,
+           updated_at = now()
+         where clinic_id = $1 and id = $2
+         returning ${PATIENT_COLUMNS}`,
+        [
+          clinicId,
+          patientId,
+          patch.name === undefined ? null : patch.name.trim(),
+          patch.phone === undefined ? null : formatPhone(patch.phone),
+          patch.phone === undefined ? null : phoneKey(patch.phone),
+          patch.birthDate !== undefined,
+          patch.birthDate || null,
+          patch.notes !== undefined,
+          patch.notes || null,
+        ],
+      );
+      if (!row) throw new Error("Пациент не найден");
+      return toPatient(row);
+    } catch (error) {
+      if (error instanceof Error && (error as { code?: string }).code === UNIQUE_VIOLATION) {
+        throw new Error("Пациент с таким номером уже есть");
+      }
+      throw error;
+    }
+  }
+
+  async deletePatient(clinicId: string, patientId: string): Promise<boolean> {
+    const row = await queryOne<{ id: string }>(
+      `delete from patients where clinic_id = $1 and id = $2 returning id`,
+      [clinicId, patientId],
+    );
+    return Boolean(row);
   }
 
   async listConversations(clinicId: string): Promise<Conversation[]> {

@@ -1,5 +1,6 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { staffLabel } from "@/lib/staff/roster";
+import { formatPhone, isDialablePhone, phoneHref, phoneKey } from "@/lib/data/phone";
 import type {
   Appointment as DashboardAppointment,
   ConversationDetail,
@@ -8,12 +9,14 @@ import type {
   HandoffReason,
   Message as DashboardMessage,
   Overview,
+  Patient as DashboardPatient,
 } from "@/lib/types";
 import type {
   Appointment,
   Conversation,
   DentalService,
   Message,
+  Patient,
   StaffMember,
 } from "@/lib/domain-types";
 
@@ -223,4 +226,200 @@ export async function getDashboardOverview(clinicId: string): Promise<Overview> 
     handoffQueue: conversations.filter((item) => item.status === "needs_human"),
     newConversations: conversations.filter((item) => item.status === "new"),
   };
+}
+
+/**
+ * Картотека пациентов.
+ *
+ * Список — объединение двух источников: строк, заведённых владельцем, и людей,
+ * известных клинике только по записям и диалогам. Второе не хранится: пока
+ * человек существует лишь как запись на приём, отдельная строка в картотеке
+ * была бы копией, которая расходится с расписанием при первой же отмене.
+ *
+ * У собранной карточки идентификатор вида `derived_7700…` — по нему правка
+ * понимает, что строку нужно сначала создать.
+ */
+const DERIVED_PREFIX = "derived_";
+
+export function isDerivedPatientId(id: string): boolean {
+  return id.startsWith(DERIVED_PREFIX);
+}
+
+interface KnownPerson {
+  name: string;
+  phone: string;
+  source: Patient["source"];
+}
+
+/**
+ * Люди из записей и диалогов, по одному на номер.
+ *
+ * Имя берётся из записи, а не из диалога: в записи его ввёл человек, а в
+ * диалоге оно приходит из профиля WhatsApp и часто оказывается «Пациент
+ * WhatsApp». Источник — наоборот: наличие переписки важнее того, каким путём
+ * создалась запись, иначе человек, записавшийся через агента, значился бы
+ * заведённым из теста.
+ */
+function knownPeople(
+  appointments: Appointment[],
+  conversations: Conversation[],
+): Map<string, KnownPerson> {
+  const people = new Map<string, KnownPerson>();
+  const add = (name: string, phone: string, source: Patient["source"]) => {
+    if (!isDialablePhone(phone)) return;
+    const key = phoneKey(phone);
+    const existing = people.get(key);
+    if (!existing) {
+      people.set(key, { name: name.trim() || "Пациент", phone, source });
+      return;
+    }
+    if (source === "whatsapp") existing.source = "whatsapp";
+  };
+  for (const appointment of appointments) {
+    add(
+      appointment.patientName,
+      appointment.patientPhone,
+      appointment.source === "admin" ? "manual" : appointment.source,
+    );
+  }
+  for (const conversation of conversations) {
+    add(conversation.patientName, conversation.phoneMasked, "whatsapp");
+  }
+  return people;
+}
+
+interface PatientCardInput {
+  id: string;
+  name: string;
+  phone: string;
+  phoneKey: string;
+  birthDate: string | null;
+  notes: string | null;
+  source: Patient["source"];
+  createdAt: string;
+  derived: boolean;
+}
+
+function buildPatientCard(
+  base: PatientCardInput,
+  appointments: Appointment[],
+  conversations: Conversation[],
+  now: number,
+): DashboardPatient {
+  const own = appointments
+    .filter(
+      (item) =>
+        item.status !== "cancelled" && phoneKey(item.patientPhone) === base.phoneKey,
+    )
+    .toSorted((left, right) => left.startsAt.localeCompare(right.startsAt));
+  const past = own.filter((item) => new Date(item.endsAt).getTime() <= now);
+  const upcoming = own.find((item) => new Date(item.endsAt).getTime() > now);
+  const conversation = conversations.find(
+    (item) => phoneKey(item.phoneMasked) === base.phoneKey,
+  );
+
+  return {
+    id: base.id,
+    name: base.name,
+    phone: formatPhone(base.phone),
+    phoneHref: phoneHref(base.phone),
+    birthDate: base.birthDate,
+    notes: base.notes,
+    source: base.source,
+    createdAt: base.createdAt,
+    appointmentsCount: own.length,
+    lastVisitAt: past.at(-1)?.startsAt ?? null,
+    nextVisitAt: upcoming?.startsAt ?? null,
+    conversationId: conversation?.id ?? null,
+    derived: base.derived,
+  };
+}
+
+export function mapCorePatient(
+  patient: Patient,
+  appointments: Appointment[],
+  conversations: Conversation[],
+  now = Date.now(),
+): DashboardPatient {
+  return buildPatientCard(
+    { ...patient, derived: false },
+    appointments,
+    conversations,
+    now,
+  );
+}
+
+export async function listDashboardPatients(
+  clinicId: string,
+): Promise<DashboardPatient[]> {
+  const [stored, appointments, conversations] = await Promise.all([
+    dentalRepository.listPatients(clinicId),
+    dentalRepository.listAppointments(clinicId),
+    dentalRepository.listConversations(clinicId),
+  ]);
+  const now = Date.now();
+  const cards = stored.map((patient) =>
+    mapCorePatient(patient, appointments, conversations, now),
+  );
+
+  const storedKeys = new Set(stored.map((patient) => patient.phoneKey));
+  for (const [key, person] of knownPeople(appointments, conversations)) {
+    if (storedKeys.has(key)) continue;
+    cards.push(
+      buildPatientCard(
+        {
+          id: `${DERIVED_PREFIX}${key}`,
+          name: person.name,
+          phone: person.phone,
+          phoneKey: key,
+          birthDate: null,
+          notes: null,
+          source: person.source,
+          // У собранной карточки нет своей даты создания: показываем самое
+          // раннее, что о человеке известно.
+          createdAt:
+            appointments
+              .filter((item) => phoneKey(item.patientPhone) === key)
+              .map((item) => item.createdAt)
+              .toSorted()[0] ?? new Date(now).toISOString(),
+          derived: true,
+        },
+        appointments,
+        conversations,
+        now,
+      ),
+    );
+  }
+
+  return cards.toSorted((left, right) => left.name.localeCompare(right.name, "ru"));
+}
+
+/**
+ * Находит сохранённую карточку, создавая её, если владелец правит собранную.
+ *
+ * Возвращает null, если такого человека клиника не знает вовсе — тогда правка
+ * относится к карточке, которую кто-то уже удалил.
+ */
+export async function ensureStoredPatient(
+  clinicId: string,
+  patientId: string,
+): Promise<Patient | null> {
+  if (!isDerivedPatientId(patientId)) {
+    return dentalRepository.getPatient(clinicId, patientId);
+  }
+  const key = patientId.slice(DERIVED_PREFIX.length);
+  const existing = await dentalRepository.findPatientByPhone(clinicId, key);
+  if (existing) return existing;
+
+  const [appointments, conversations] = await Promise.all([
+    dentalRepository.listAppointments(clinicId),
+    dentalRepository.listConversations(clinicId),
+  ]);
+  const person = knownPeople(appointments, conversations).get(key);
+  if (!person) return null;
+  return dentalRepository.createPatient(
+    clinicId,
+    { name: person.name, phone: person.phone },
+    person.source,
+  );
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { emptyClinicData, type ClinicData } from "@/lib/data/defaults";
+import { formatPhone, isDialablePhone, phoneKey } from "@/lib/data/phone";
 import { SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
 import type {
   AgentSettings,
@@ -12,6 +13,7 @@ import type {
   DashboardSummary,
   DentalService,
   Message,
+  Patient,
   StaffMember,
 } from "@/lib/domain-types";
 import type {
@@ -20,6 +22,8 @@ import type {
   NewAppointment,
   NewAvailabilityException,
   NewMessage,
+  NewPatient,
+  PatientPatch,
 } from "@/lib/data/repository-contract";
 
 declare global {
@@ -353,6 +357,98 @@ export class MemoryDentalRepository implements DentalRepository {
     return state().conversations.find(
       (item) => item.id === conversationId && item.clinicId === clinicId,
     );
+  }
+
+  async listPatients(clinicId: string): Promise<Patient[]> {
+    return state()
+      .patients.filter((item) => item.clinicId === clinicId)
+      .map((item) => ({ ...item }));
+  }
+
+  async getPatient(clinicId: string, patientId: string): Promise<Patient | null> {
+    const found = state().patients.find(
+      (item) => item.id === patientId && item.clinicId === clinicId,
+    );
+    return found ? { ...found } : null;
+  }
+
+  async findPatientByPhone(clinicId: string, phone: string): Promise<Patient | null> {
+    const key = phoneKey(phone);
+    if (!key) return null;
+    const found = state().patients.find(
+      (item) => item.clinicId === clinicId && item.phoneKey === key,
+    );
+    return found ? { ...found } : null;
+  }
+
+  async createPatient(
+    clinicId: string,
+    input: NewPatient,
+    source: Patient["source"] = "manual",
+  ): Promise<Patient> {
+    if (!isDialablePhone(input.phone)) {
+      throw new Error("Номер телефона выглядит неполным");
+    }
+    if (await this.findPatientByPhone(clinicId, input.phone)) {
+      throw new Error("Пациент с таким номером уже есть");
+    }
+    const now = new Date().toISOString();
+    const patient: Patient = {
+      id: randomUUID(),
+      clinicId,
+      name: input.name.trim(),
+      phone: formatPhone(input.phone),
+      phoneKey: phoneKey(input.phone),
+      birthDate: input.birthDate ?? null,
+      notes: input.notes ?? null,
+      source,
+      createdAt: now,
+      updatedAt: now,
+    };
+    state().patients.push(patient);
+    return { ...patient };
+  }
+
+  async updatePatient(
+    clinicId: string,
+    patientId: string,
+    patch: PatientPatch,
+  ): Promise<Patient> {
+    const patient = state().patients.find(
+      (item) => item.id === patientId && item.clinicId === clinicId,
+    );
+    if (!patient) throw new Error("Пациент не найден");
+
+    if (patch.name !== undefined) {
+      const name = patch.name.trim();
+      if (!name) throw new Error("Имя не может быть пустым");
+      patient.name = name;
+    }
+    if (patch.phone !== undefined) {
+      if (!isDialablePhone(patch.phone)) {
+        throw new Error("Номер телефона выглядит неполным");
+      }
+      const key = phoneKey(patch.phone);
+      const duplicate = await this.findPatientByPhone(clinicId, patch.phone);
+      if (duplicate && duplicate.id !== patient.id) {
+        throw new Error("Пациент с таким номером уже есть");
+      }
+      patient.phone = formatPhone(patch.phone);
+      patient.phoneKey = key;
+    }
+    if (patch.birthDate !== undefined) patient.birthDate = patch.birthDate || null;
+    if (patch.notes !== undefined) patient.notes = patch.notes || null;
+    patient.updatedAt = new Date().toISOString();
+    return { ...patient };
+  }
+
+  async deletePatient(clinicId: string, patientId: string): Promise<boolean> {
+    const store = state();
+    const before = store.patients.length;
+    store.patients = store.patients.filter(
+      (item) => !(item.id === patientId && item.clinicId === clinicId),
+    );
+    return store.patients.length < before;
   }
 
   async listConversations(clinicId: string): Promise<Conversation[]> {

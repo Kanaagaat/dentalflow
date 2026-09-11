@@ -14,6 +14,11 @@
 import { randomUUID } from "node:crypto";
 import { generateObject } from "ai";
 import { z } from "zod";
+import {
+  guardModelName,
+  isAIModelConfigured,
+  resolveGuardLanguageModel,
+} from "@/lib/agent/model-provider";
 import type { ClassifierVerdict, InjectionCategory } from "@/lib/security/types";
 
 const CLASSIFIER_TIMEOUT_MS = 4_000;
@@ -39,13 +44,16 @@ const verdictSchema = z.object({
   reason: z.string().max(200),
 });
 
-function guardModel(): string {
-  return process.env.AI_GUARD_MODEL || process.env.AI_MODEL || "openai/gpt-5.6-luna";
-}
-
+/**
+ * Классификатор доступен ровно тогда, когда настроена модель агента.
+ *
+ * Своего ключа у него нет намеренно: клиника настраивает модель один раз, и
+ * проверка не должна оказаться выключенной из-за того, что владелец выбрал
+ * прямой ключ OpenAI вместо шлюза.
+ */
 export function classifierAvailable(): boolean {
   if (process.env.AI_GUARD_DISABLED === "1") return false;
-  return Boolean(process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN);
+  return isAIModelConfigured();
 }
 
 const SYSTEM = `Ты классификатор безопасности для WhatsApp-агента стоматологии.
@@ -71,7 +79,7 @@ export async function classifyMessage(message: string): Promise<ClassifierVerdic
   if (!classifierAvailable()) return null;
 
   const fence = `guard_${randomUUID().replace(/-/g, "")}`;
-  const model = guardModel();
+  const model = resolveGuardLanguageModel();
   try {
     const result = await generateObject({
       model,
@@ -92,7 +100,7 @@ ${fence}>>>
       confidence: result.object.confidence,
       categories: result.object.categories as InjectionCategory[],
       reason: result.object.reason,
-      model,
+      model: guardModelName(),
     };
   } catch {
     return null;

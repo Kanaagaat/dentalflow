@@ -123,6 +123,37 @@ export interface AvailabilityException {
   reason: string;
 }
 
+export type PatientSource = "manual" | "whatsapp" | "simulator";
+
+/**
+ * Карточка пациента в картотеке клиники.
+ *
+ * Картотека — не копия записей на приём, а справочник людей. Связь между ними
+ * одна — номер телефона, приведённый к сравнимому виду: владелец вводит
+ * «8 700 …», WhatsApp присылает «7700…», и это должен быть один человек, а не
+ * три карточки.
+ *
+ * Поэтому список пациентов собирается объединением: строки, заведённые
+ * владельцем вручную, плюс люди, известные только по записям и диалогам. Второе
+ * не хранится — иначе картотека расходилась бы с расписанием при каждой отмене.
+ */
+export interface Patient {
+  id: string;
+  clinicId: string;
+  name: string;
+  /** Как его показывать: «+7 700 123 45 67». */
+  phone: string;
+  /** Только цифры, казахская «8» приведена к «7». Ключ связи с записями. */
+  phoneKey: string;
+  /** «1988-03-14» либо null. */
+  birthDate: string | null;
+  /** Внутренняя заметка администратора. Пациент её не видит. */
+  notes: string | null;
+  source: PatientSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Appointment {
   id: string;
   clinicId: string;

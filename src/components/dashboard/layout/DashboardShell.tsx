@@ -12,6 +12,7 @@ import {
   LogOut,
   MessagesSquare,
   Settings,
+  Users,
 } from "lucide-react"
 import type { AgentSettings } from "@/lib/types"
 import { AGENT_MODE_LABEL } from "../labels"
@@ -52,6 +53,13 @@ const NAV_ITEMS = [
     label: "Диалоги",
     shortLabel: "Диалоги",
     icon: MessagesSquare,
+    exact: false,
+  },
+  {
+    href: "/dashboard/patients",
+    label: "Пациенты",
+    shortLabel: "Люди",
+    icon: Users,
     exact: false,
   },
   {

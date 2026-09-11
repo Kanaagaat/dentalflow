@@ -78,6 +78,47 @@ export interface Schedule {
  * приём до конца недели висит в календаре как предстоящий, и владелец не видит
  * разницы между «пациент был» и «пациент придёт».
  */
+export type PatientSource = "manual" | "whatsapp" | "simulator"
+
+/**
+ * Карточка пациента такой, какой её видит админка.
+ *
+ * Счётчик визитов, прошлый и будущий приём — не поля картотеки, а результат
+ * связи по номеру телефона: один человек вместо трёх строк в разных таблицах.
+ */
+export interface Patient {
+  id: string
+  name: string
+  /** «+7 700 123 45 67» */
+  phone: string
+  /** Готовая ссылка «tel:+77001234567». */
+  phoneHref: string
+  /** «1988-03-14» или null */
+  birthDate: string | null
+  /** Внутренняя заметка администратора. Пациент её не видит. */
+  notes: string | null
+  source: PatientSource
+  createdAt: string
+  appointmentsCount: number
+  lastVisitAt: string | null
+  nextVisitAt: string | null
+  /** Диалог в WhatsApp, если этот номер уже писал. */
+  conversationId: string | null
+  /**
+   * Карточка собрана из записей и диалогов, в картотеке её ещё нет. Первая
+   * правка создаёт настоящую строку, а удалить такую карточку нельзя: она
+   * вернётся, пока существует запись, из которой она собрана.
+   */
+  derived: boolean
+}
+
+export interface PatientInput {
+  name: string
+  phone: string
+  birthDate: string | null
+  notes: string | null
+}
+
 export type AppointmentStatus = "confirmed" | "pending" | "cancelled" | "completed"
 
 export type AppointmentSource = "agent" | "manual"

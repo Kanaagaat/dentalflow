@@ -9,6 +9,7 @@ import type {
   Language,
   MessageDeliveryStatus,
   MessageSender,
+  PatientSource,
   Weekday,
 } from "@/lib/types"
 
@@ -76,6 +77,18 @@ export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, Tone> = {
 export const APPOINTMENT_SOURCE_LABEL: Record<AppointmentSource, string> = {
   agent: "Агент",
   manual: "Вручную",
+}
+
+export const PATIENT_SOURCE_LABEL: Record<PatientSource, string> = {
+  manual: "Добавлен вручную",
+  whatsapp: "Из WhatsApp",
+  simulator: "Из теста агента",
+}
+
+export const PATIENT_SOURCE_TONE: Record<PatientSource, Tone> = {
+  manual: "neutral",
+  whatsapp: "accent",
+  simulator: "neutral",
 }
 
 export type ReminderStatus = "pending" | "sent" | "disabled"
