@@ -14,10 +14,14 @@ import {
   isExplicitBookingConfirmation,
   selectOfferedSlot,
 } from "@/lib/agent/booking-dialog";
+import { reschedulePatientAppointment } from "@/lib/booking/appointment-changes";
 import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
+import { findConsultationService } from "@/lib/agent/service-match";
 import { formatPatientFacingText } from "@/lib/agent/response-text";
-import { createSafeFallbackReply, getSafetyReason } from "@/lib/agent/safe-fallback";
+import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
+import { assessHandoffNeed } from "@/lib/agent/triage";
+import { emojiPrefix } from "@/lib/agent/emoji";
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { slotLabelWithStaff } from "@/lib/staff/roster";
 import { dentalRepository } from "@/lib/data/repository";
@@ -51,13 +55,37 @@ function createPromptInjectionReply(): AgentReply {
   };
 }
 
+const HANDOFF_ACKNOWLEDGEMENT =
+  "Сообщение получено и добавлено в диалог. Вам ответит администратор.";
+
 function createAlreadyHandedOffReply(): AgentReply {
   return {
-    text: "Сообщение получено и добавлено в диалог. Вам ответит администратор.",
+    text: HANDOFF_ACKNOWLEDGEMENT,
     mode: "safe_fallback",
     intent: "Диалог уже передан администратору",
     handoff: true,
   };
+}
+
+/**
+ * Агент молчит: отвечает человек.
+ *
+ * Пока диалог у администратора, любая реплика агента приходит пациенту вторым
+ * ответом на то же сообщение — и часто противоречит первому. Молчание здесь
+ * и есть правильный ответ: сообщение пациента уже лежит в диалоге, его видит
+ * тот, кто ведёт разговор.
+ */
+function createSilentReply(intent: string): AgentReply {
+  return { text: "", mode: "safe_fallback", intent, handoff: true, silent: true };
+}
+
+/** Уже ответили этой же фразой — повторять её на каждое сообщение незачем. */
+function alreadyAcknowledged(conversation: Conversation): boolean {
+  const previous = conversation.messages
+    .slice(0, -1)
+    .toReversed()
+    .find((message) => message.role !== "patient");
+  return previous?.body === HANDOFF_ACKNOWLEDGEMENT;
 }
 
 type ReplyLanguage = "ru" | "kk" | "en";
@@ -108,10 +136,33 @@ function createDomainGuardReply(
   };
 }
 
+/**
+ * Сколько переписки видит модель.
+ *
+ * Десяти сообщений хватало ровно на один заход «вопрос — ответ — уточнение», и
+ * пациент, вернувшийся через неделю, начинал с чистого листа. Ограничение всё
+ * равно нужно — история в базе не кончается, — но считать его правильнее не
+ * только в репликах: одно сообщение может быть на две тысячи символов.
+ */
+const HISTORY_MESSAGE_LIMIT = 24;
+const HISTORY_CHARACTER_BUDGET = 8_000;
+
+function recentHistory(messages: Message[]): Message[] {
+  const selected: Message[] = [];
+  let budget = HISTORY_CHARACTER_BUDGET;
+  for (const message of messages.slice(-HISTORY_MESSAGE_LIMIT).toReversed()) {
+    budget -= message.body.length;
+    // Последнее сообщение остаётся всегда: это то, на что агент отвечает.
+    if (budget < 0 && selected.length > 0) break;
+    selected.push(message);
+  }
+  return selected.toReversed();
+}
+
 async function toSafeModelMessages(messages: Message[], clinicId: string): Promise<ModelMessage[]> {
   const serviceVocabulary = (await dentalRepository.listServices(clinicId))
     .flatMap((service) => [service.name, ...service.aliases]);
-  return messages.slice(-10).map((message): ModelMessage => {
+  return recentHistory(messages).map((message): ModelMessage => {
     if (message.role === "patient") {
       const normalized = normalizePatientMessage(message.body, serviceVocabulary);
       const originalAssessment = assessPromptInjection(message.body);
@@ -165,6 +216,8 @@ async function refreshedSlotsReply(
   service: DentalService,
   text: string,
   kazakh: boolean,
+  /** Перенос не должен превращаться в новую запись из-за обновления слотов. */
+  rescheduleAppointmentId: string | null = null,
 ): Promise<AgentReply> {
   const [clinic, staff] = await Promise.all([
     dentalRepository.getClinic(input.clinicId),
@@ -185,6 +238,7 @@ async function refreshedSlotsReply(
     serviceId: service.id,
     offeredSlots: slots,
     selectedStartsAt: null,
+    rescheduleAppointmentId,
   });
   return {
     text: slots.length
@@ -199,6 +253,58 @@ async function refreshedSlotsReply(
   };
 }
 
+/**
+ * Подтверждённый перенос.
+ *
+ * Отдельная ветка, а не «отменить и создать заново»: у пациента остаётся тот же
+ * номер записи, а в календаре клиники не копится по отменённой строке на каждый
+ * перенос. Занятость нового времени проверяет то же расписание, что и при
+ * обычной записи.
+ */
+async function confirmRescheduledAppointment(
+  input: ProcessMessageInput,
+  service: DentalService,
+  startsAt: string,
+  kazakh: boolean,
+  staffId: string | null,
+  appointmentId: string,
+): Promise<AgentReply> {
+  const moved = await reschedulePatientAppointment({
+    clinicId: input.clinicId,
+    patientPhone: input.patientPhone,
+    appointmentId,
+    startsAt,
+    staffId,
+    language: kazakh ? "kk" : "ru",
+  });
+
+  if (!moved.ok) {
+    return await refreshedSlotsReply(
+      input,
+      service,
+      kazakh
+        ? `Бұл уақытқа ауыстыра алмадым: ${moved.reason}. Қазіргі бос уақыттар:`
+        : `Не получилось перенести на это время: ${moved.reason}. Вот актуальные варианты:`,
+      kazakh,
+      appointmentId,
+    );
+  }
+
+  await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+  const mark = emojiPrefix(
+    (await dentalRepository.getAgentSettings(input.clinicId)).tone,
+    "rescheduled",
+  );
+  return {
+    text: kazakh
+      ? `${mark}Жазба ауыстырылды: ${moved.appointment.label}, қызмет — «${moved.appointment.serviceName}».\nАлдыңғы уақыт босады.`
+      : `${mark}Запись перенесена: ${moved.appointment.label}, услуга «${moved.appointment.serviceName}».\nПрежнее время освободилось.`,
+    mode: "safe_fallback",
+    intent: `Запись перенесена: ${moved.appointment.serviceName}`,
+    handoff: false,
+  };
+}
+
 async function createConfirmedAppointment(
   input: ProcessMessageInput,
   service: DentalService,
@@ -206,7 +312,19 @@ async function createConfirmedAppointment(
   kazakh: boolean,
   /** Врач из выбранного слота: пациент выбирал время вместе с ним. */
   staffId: string | null,
+  /** Заполнено — пациент переносит уже существующую запись. */
+  rescheduleAppointmentId: string | null = null,
 ): Promise<AgentReply> {
+  if (rescheduleAppointmentId) {
+    return await confirmRescheduledAppointment(
+      input,
+      service,
+      startsAt,
+      kazakh,
+      staffId,
+      rescheduleAppointmentId,
+    );
+  }
   const clinic = await dentalRepository.getClinic(input.clinicId);
   const selectedDate = dateKeyInTimeZone(startsAt, clinic.timezone);
   const available = (await listAvailableSlots(
@@ -246,10 +364,14 @@ async function createConfirmedAppointment(
       clinic.timezone,
       kazakh ? "kk" : "ru",
     );
+    const mark = emojiPrefix(
+      (await dentalRepository.getAgentSettings(input.clinicId)).tone,
+      "confirmed",
+    );
     return {
       text: kazakh
-        ? `Жазба расталды: ${confirmedLabel}, қызмет — «${service.name}». Жоспарыңыз өзгерсе, осы жерге жазыңыз. Жазба нөмірі: ${appointment.id.slice(0, 8)}.`
-        : `Запись подтверждена: ${confirmedLabel}, услуга «${service.name}». Если планы изменятся, напишите сюда. Номер записи: ${appointment.id.slice(0, 8)}.`,
+        ? `${mark}Жазба расталды: ${confirmedLabel}, қызмет — «${service.name}». Жоспарыңыз өзгерсе, осы жерге жазыңыз. Жазба нөмірі: ${appointment.id.slice(0, 8)}.`
+        : `${mark}Запись подтверждена: ${confirmedLabel}, услуга «${service.name}».\nЕсли планы изменятся, напишите сюда. Номер записи: ${appointment.id.slice(0, 8)}.`,
       mode: "safe_fallback",
       intent: `Запись создана: ${service.name}`,
       handoff: false,
@@ -292,6 +414,8 @@ async function handleBookingDraft(
   const updatedAt = Date.parse(draft.updatedAt);
   const expired = !Number.isFinite(updatedAt) || Date.now() - updatedAt > BOOKING_DRAFT_TTL_MS;
 
+  const rescheduleAppointmentId = draft.rescheduleAppointmentId ?? null;
+
   if (expired && isRelevant) {
     return await refreshedSlotsReply(
       input,
@@ -300,6 +424,7 @@ async function handleBookingDraft(
         ? "Алдыңғы нұсқалар ескірді. Қазіргі бос уақыттар:"
         : "Предыдущие варианты уже устарели. Вот актуальное свободное время:",
       kazakh,
+      rescheduleAppointmentId,
     );
   }
 
@@ -319,6 +444,7 @@ async function handleBookingDraft(
       serviceId: service.id,
       offeredSlots: draft.offeredSlots,
       selectedStartsAt: null,
+      rescheduleAppointmentId,
     });
     return {
       text: kazakh
@@ -339,17 +465,23 @@ async function handleBookingDraft(
         selection.slot.startsAt,
         kazakh,
         selection.slot.staffId ?? null,
+        rescheduleAppointmentId,
       );
     }
     await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
       serviceId: service.id,
       offeredSlots: draft.offeredSlots,
       selectedStartsAt: selection.slot.startsAt,
+      rescheduleAppointmentId,
     });
     return {
       text: kazakh
-        ? `Таңдаған уақытыңыз: ${selection.slot.label} — «${service.name}». Жазбаны растайсыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`
-        : `Вы выбрали: ${selection.slot.label} — «${service.name}». Подтверждаете запись? Ответьте «да» или «нет».`,
+        ? rescheduleAppointmentId
+          ? `Жаңа уақыт: ${selection.slot.label} — «${service.name}». Ауыстырамыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`
+          : `Таңдаған уақытыңыз: ${selection.slot.label} — «${service.name}». Жазбаны растайсыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`
+        : rescheduleAppointmentId
+          ? `Новое время: ${selection.slot.label} — «${service.name}». Переносим запись? Ответьте «да» или «нет».`
+          : `Вы выбрали: ${selection.slot.label} — «${service.name}». Подтверждаете запись? Ответьте «да» или «нет».`,
       mode: "safe_fallback",
       intent: `Подтверждение записи: ${service.name}`,
       handoff: false,
@@ -366,6 +498,7 @@ async function handleBookingDraft(
       draft.selectedStartsAt,
       kazakh,
       selected?.staffId ?? null,
+      rescheduleAppointmentId,
     );
   }
 
@@ -413,6 +546,7 @@ async function handleBookingDraft(
       serviceId: service.id,
       offeredSlots: draft.offeredSlots,
       selectedStartsAt: null,
+      rescheduleAppointmentId,
     });
   }
 
@@ -429,13 +563,21 @@ async function rememberOfferedSlots(
   const service =
     activeServices.find((item) => reply.intent.includes(item.name)) ??
     (previousDraft ? activeServices.find((item) => item.id === previousDraft.serviceId) : undefined) ??
-    activeServices.find((item) => item.id === "service_consultation") ??
+    findConsultationService(activeServices) ??
     activeServices[0];
   if (!service) return;
+  // Черновик мог быть переписан во время ответа — например, инструментом
+  // list_available_slots, который один и знает, что это перенос. Берём признак
+  // из свежего состояния, иначе подтверждение создало бы вторую запись вместо
+  // переноса первой.
+  const current = (await dentalRepository.getConversation(input.clinicId, input.conversationId))
+    ?.bookingDraft;
   await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
     serviceId: service.id,
     offeredSlots: reply.slots,
     selectedStartsAt: null,
+    rescheduleAppointmentId:
+      current?.rescheduleAppointmentId ?? previousDraft?.rescheduleAppointmentId ?? null,
   });
 }
 
@@ -457,6 +599,8 @@ async function generateModelReply(
       patientName: input.patientName,
       patientPhone: input.patientPhone,
       latestMessage: input.message,
+      // Клиника в этом диалоге ещё не отвечала — значит, пора поздороваться.
+      isFirstReply: !conversation.messages.some((item) => item.role !== "patient"),
     });
     const result = await agent.generate({
       messages: await toSafeModelMessages(conversation.messages, input.clinicId),
@@ -597,7 +741,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
 
   const settings = await dentalRepository.getAgentSettings(input.clinicId);
   const effectiveMode = input.runtimeMode ?? settings.mode;
-  const safetyReason = getSafetyReason(input.message);
+  const handoffNeed = assessHandoffNeed(input.message);
   const normalizedMessage = normalizePatientMessage(input.message);
   const originalAssessment = assessPromptInjection(input.message);
   const promptInjection = originalAssessment.action === "block"
@@ -613,8 +757,12 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       intent: "Агент приостановлен",
       handoff: true,
     };
-  } else if (safetyReason) {
-    await dentalRepository.markHandoff(input.clinicId, input.conversationId, safetyReason);
+  } else if (handoffNeed) {
+    await dentalRepository.markHandoff(
+      input.clinicId,
+      input.conversationId,
+      handoffNeed.reason,
+    );
     reply = await createSafeFallbackReply(input.clinicId, input.message);
   } else if (promptInjection.action === "block") {
     if (conversation.status !== "human_active") {
@@ -625,11 +773,13 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       );
     }
     reply = createPromptInjectionReply();
-  } else if (
-    conversation.status === "waiting_human" ||
-    conversation.status === "human_active"
-  ) {
-    reply = createAlreadyHandedOffReply();
+  } else if (conversation.status === "human_active") {
+    // Диалог взял сотрудник. Агент не пишет ничего, пока его не вернут.
+    reply = createSilentReply("Диалог ведёт администратор");
+  } else if (conversation.status === "waiting_human") {
+    reply = alreadyAcknowledged(conversation)
+      ? createSilentReply("Диалог уже передан администратору")
+      : createAlreadyHandedOffReply();
   } else {
     const contextualBookingReply = conversation.bookingDraft
       ? await handleBookingDraft(input, conversation)
@@ -663,10 +813,12 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
   ) {
     await dentalRepository.markHandoff(input.clinicId, input.conversationId, reply.intent);
   }
-  await dentalRepository.addMessage(input.clinicId, input.conversationId, {
-    role: "agent",
-    body: reply.text,
-    replyToExternalId: input.externalId,
-  });
+  if (!reply.silent) {
+    await dentalRepository.addMessage(input.clinicId, input.conversationId, {
+      role: "agent",
+      body: reply.text,
+      replyToExternalId: input.externalId,
+    });
+  }
   return reply;
 }

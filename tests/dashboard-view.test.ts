@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { getDashboardOverview, listDashboardConversations } from "@/lib/dashboard-view";
+import {
+  getDashboardOverview,
+  listDashboardAppointments,
+  listDashboardConversations,
+} from "@/lib/dashboard-view";
 import { dentalRepository } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { installDemoClinic } from "./fixtures";
@@ -72,4 +76,43 @@ test("метрика меняется вместе с данными, а не о
 
   assert.equal(empty.lostConversationsCount, 0);
   assert.equal(filled.lostConversationsCount, 2);
+});
+
+/**
+ * Прошедший приём не должен выглядеть как предстоящий: в календаре клиники
+ * вчерашняя запись со статусом «Подтверждена» неотличима от завтрашней.
+ */
+async function appointmentAt(startsAt: string, endsAt: string, phone: string) {
+  return dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Пациент",
+    patientPhone: phone,
+    serviceId: "service_consultation",
+    startsAt,
+    endsAt,
+    source: "admin",
+  });
+}
+
+test("приём, время которого прошло, показывается как «Сделано»", async () => {
+  const past = await appointmentAt(
+    new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
+    new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+    "77001110001",
+  );
+  const future = await appointmentAt(
+    new Date(Date.now() + 3 * 60 * 60_000).toISOString(),
+    new Date(Date.now() + 4 * 60 * 60_000).toISOString(),
+    "77001110002",
+  );
+
+  const appointments = await listDashboardAppointments(PRIMARY_CLINIC_ID);
+  assert.equal(appointments.find((item) => item.id === past.id)?.status, "completed");
+  assert.equal(appointments.find((item) => item.id === future.id)?.status, "confirmed");
+
+  // «Сделано» — это состоявшийся приём. Отменённый прошедшим временем таким не становится.
+  await dentalRepository.updateAppointment(PRIMARY_CLINIC_ID, past.id, {
+    status: "cancelled",
+  });
+  const afterCancel = await listDashboardAppointments(PRIMARY_CLINIC_ID);
+  assert.equal(afterCancel.find((item) => item.id === past.id)?.status, "cancelled");
 });

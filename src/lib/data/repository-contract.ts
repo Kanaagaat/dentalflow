@@ -99,10 +99,23 @@ export interface DentalRepository {
     clinicId: string,
     input: NewAppointment,
   ): Promise<Appointment>;
+  /**
+   * Меняет уже созданную запись.
+   *
+   * Время и врач тоже в патче: перенос обязан оставаться той же записью, а не
+   * парой «отменили — создали новую». Иначе у пациента меняется номер записи,
+   * а в календаре клиники на каждый перенос копится отменённая строка.
+   *
+   * Реализация обязана отказать словом «занято», если новое время пересекается
+   * с чужим приёмом того же врача.
+   */
   updateAppointment(
     clinicId: string,
     appointmentId: string,
-    patch: Pick<Partial<Appointment>, "notes" | "status">,
+    patch: Pick<
+      Partial<Appointment>,
+      "notes" | "status" | "startsAt" | "endsAt" | "staffId" | "reminderSentAt"
+    >,
   ): Promise<Appointment>;
   markReminderSent(
     clinicId: string,

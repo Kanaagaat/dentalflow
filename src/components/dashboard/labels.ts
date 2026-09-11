@@ -63,12 +63,14 @@ export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
   confirmed: "Подтверждена",
   pending: "Ждет подтверждения",
   cancelled: "Отменена",
+  completed: "Сделано",
 }
 
 export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, Tone> = {
   confirmed: "success",
   pending: "warning",
   cancelled: "neutral",
+  completed: "accent",
 }
 
 export const APPOINTMENT_SOURCE_LABEL: Record<AppointmentSource, string> = {
