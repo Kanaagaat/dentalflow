@@ -358,6 +358,29 @@
   font-size: 14px;
 }
 
+/* Семь фильтров в три строки съедали первый экран. На телефоне они в одну
+   ленту до края экрана: обрезанная кнопка у края подсказывает, что лента листается. */
+@media (max-width: 767px) {
+  .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: calc(var(--space-4) * -1);
+    padding-inline: var(--space-4);
+    scroll-padding-inline: var(--space-4);
+    scrollbar-width: none;
+  }
+
+  .chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip,
+  .chipActive {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 1023px) {
   .hiddenOnMobile {
     display: none;

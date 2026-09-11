@@ -372,6 +372,38 @@ interface PatientRow {
 const PATIENT_COLUMNS = `id, clinic_id, name, phone, phone_key, birth_date, notes,
   source, created_at, updated_at`;
 
+/**
+ * Чтение картотеки, переживающее отсутствие таблицы.
+ *
+ * Выкатка кода и миграция базы — два разных действия, и между ними есть
+ * промежуток. Раздел «Пациенты» в этом промежутке не обязан падать: список и
+ * так собирается объединением, и без сохранённых карточек он просто показывает
+ * людей из записей и диалогов. Глушится ровно один код ошибки — всё остальное
+ * пробрасывается.
+ */
+async function fromDirectory<T>(run: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if ((error as { code?: string })?.code !== UNDEFINED_TABLE) throw error;
+    console.warn(
+      "[patients] таблицы patients нет — картотека собирается из записей и диалогов. " +
+        "Примените схему: npm run db:migrate",
+    );
+    return fallback;
+  }
+}
+
+/** Запись в картотеку без таблицы невозможна — и об этом надо сказать словами. */
+function directoryWriteError(error: unknown): Error {
+  if ((error as { code?: string })?.code === UNDEFINED_TABLE) {
+    return new Error(
+      "Картотека ещё не создана в базе. Примените схему: npm run db:migrate",
+    );
+  }
+  return error as Error;
+}
+
 function toPatient(row: PatientRow): Patient {
   return {
     id: row.id,
@@ -409,6 +441,8 @@ const MESSAGE_COLUMNS = `id, clinic_id, conversation_id, role, body, external_id
 /** Код нарушения исключающего ограничения в Postgres. */
 const EXCLUSION_VIOLATION = "23P01";
 const UNIQUE_VIOLATION = "23505";
+/** Код Postgres для «таблицы не существует». */
+const UNDEFINED_TABLE = "42P01";
 
 export class PostgresDentalRepository implements DentalRepository {
   async getClinic(clinicId: string): Promise<Clinic> {
@@ -929,29 +963,35 @@ export class PostgresDentalRepository implements DentalRepository {
   }
 
   async listPatients(clinicId: string): Promise<Patient[]> {
-    const rows = await query<PatientRow>(
-      `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 order by name`,
-      [clinicId],
-    );
-    return rows.map(toPatient);
+    return fromDirectory(async () => {
+      const rows = await query<PatientRow>(
+        `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 order by name`,
+        [clinicId],
+      );
+      return rows.map(toPatient);
+    }, []);
   }
 
   async getPatient(clinicId: string, patientId: string): Promise<Patient | null> {
-    const row = await queryOne<PatientRow>(
-      `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 and id = $2`,
-      [clinicId, patientId],
-    );
-    return row ? toPatient(row) : null;
+    return fromDirectory(async () => {
+      const row = await queryOne<PatientRow>(
+        `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 and id = $2`,
+        [clinicId, patientId],
+      );
+      return row ? toPatient(row) : null;
+    }, null);
   }
 
   async findPatientByPhone(clinicId: string, phone: string): Promise<Patient | null> {
     const key = phoneKey(phone);
     if (!key) return null;
-    const row = await queryOne<PatientRow>(
-      `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 and phone_key = $2`,
-      [clinicId, key],
-    );
-    return row ? toPatient(row) : null;
+    return fromDirectory(async () => {
+      const row = await queryOne<PatientRow>(
+        `select ${PATIENT_COLUMNS} from patients where clinic_id = $1 and phone_key = $2`,
+        [clinicId, key],
+      );
+      return row ? toPatient(row) : null;
+    }, null);
   }
 
   async createPatient(
@@ -988,7 +1028,7 @@ export class PostgresDentalRepository implements DentalRepository {
       if (error instanceof Error && (error as { code?: string }).code === UNIQUE_VIOLATION) {
         throw new Error("Пациент с таким номером уже есть");
       }
-      throw error;
+      throw directoryWriteError(error);
     }
   }
 
@@ -1032,16 +1072,18 @@ export class PostgresDentalRepository implements DentalRepository {
       if (error instanceof Error && (error as { code?: string }).code === UNIQUE_VIOLATION) {
         throw new Error("Пациент с таким номером уже есть");
       }
-      throw error;
+      throw directoryWriteError(error);
     }
   }
 
   async deletePatient(clinicId: string, patientId: string): Promise<boolean> {
-    const row = await queryOne<{ id: string }>(
-      `delete from patients where clinic_id = $1 and id = $2 returning id`,
-      [clinicId, patientId],
-    );
-    return Boolean(row);
+    return fromDirectory(async () => {
+      const row = await queryOne<{ id: string }>(
+        `delete from patients where clinic_id = $1 and id = $2 returning id`,
+        [clinicId, patientId],
+      );
+      return Boolean(row);
+    }, false);
   }
 
   async listConversations(clinicId: string): Promise<Conversation[]> {
