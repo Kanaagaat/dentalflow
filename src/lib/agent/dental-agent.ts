@@ -27,7 +27,7 @@ import {
 } from "@/lib/security/tool-authorization";
 import type { GuardAction } from "@/lib/security/types";
 import { resolveDentalLanguageModel } from "@/lib/agent/model-provider";
-import { buildDentalAgentSystemPrompt } from "@/lib/agent/system-prompt";
+import { buildDentalAgentPrompt } from "@/lib/agent/system-prompt";
 import {
   serviceForStaff,
   servicePriceVariants,
@@ -96,7 +96,7 @@ export async function createDentalAgent(context: AgentContext) {
       ),
     }));
 
-  const instructions = buildDentalAgentSystemPrompt({
+  const { instructions, speakable } = buildDentalAgentPrompt({
     clinicName: safeToolText(clinic.name, "Стоматология", 120),
     timeZone: clinic.timezone,
     settings,
@@ -517,5 +517,5 @@ export async function createDentalAgent(context: AgentContext) {
     },
   });
 
-  return { agent, protectedTexts };
+  return { agent, protectedTexts, speakable };
 }

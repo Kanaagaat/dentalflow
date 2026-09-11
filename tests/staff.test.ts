@@ -390,6 +390,44 @@ test("запись создаётся к тому врачу, чьё время 
   assert.equal(created.staffId, chosen.staffId);
 });
 
+test("карточка записи разделяет дату, пациента, услугу и врача по строкам", async () => {
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.AI_GATEWAY_API_KEY;
+  delete process.env.VERCEL_OIDC_TOKEN;
+
+  await dentalRepository.upsertStaff(PRIMARY_CLINIC_ID, demoStaff());
+  await dentalRepository.upsertStaff(PRIMARY_CLINIC_ID, {
+    ...demoStaff(),
+    id: "staff_hygienist",
+    firstName: "Мария",
+    lastName: "Ким",
+    specialty: "Гигиенист",
+  });
+  const patient = {
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId: "test_staff_card",
+    patientName: "Айгерим",
+    patientPhone: "+70000000001",
+  };
+
+  await processPatientMessage({ ...patient, message: "Хочу записаться на лечение кариеса" });
+  const selection = await processPatientMessage({ ...patient, message: "2" });
+
+  // Раньше это была одна строка «пн, 14 сент., 09:00 — Иван Петров, терапевт —
+  // «Лечение кариеса»», в которой не разобрать, где время, а где врач.
+  assert.doesNotMatch(selection.text, /\d{2}:\d{2} — /);
+  assert.match(selection.text, /^🗓 [^\n—]+\d{2}:\d{2}$/m);
+  assert.match(selection.text, /^👤 Айгерим$/m);
+  assert.match(selection.text, /^🦷 Лечение кариеса$/m);
+  assert.match(selection.text, /^👩‍⚕️ (?:Мария Ким|Иван Петров)/m);
+
+  const confirmed = await processPatientMessage({ ...patient, message: "да" });
+  assert.match(confirmed.text, /Запись подтверждена/);
+  assert.match(confirmed.text, /^👤 Айгерим$/m);
+  assert.match(confirmed.text, /^👩‍⚕️ (?:Мария Ким|Иван Петров)/m);
+  assert.match(confirmed.text, /^🔖 Номер записи: \w{8}$/m);
+});
+
 test("врачи попадают в промпт ниже правил защиты и только когда они есть", async () => {
   const settings = await dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID);
   const withStaff = buildDentalAgentSystemPrompt({

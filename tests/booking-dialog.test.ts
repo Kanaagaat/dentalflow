@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { selectOfferedSlot } from "@/lib/agent/booking-dialog";
+import { findSlotProposedInText, selectOfferedSlot } from "@/lib/agent/booking-dialog";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { dentalRepository } from "@/lib/data/repository";
@@ -48,6 +48,10 @@ test("разговорная фраза «сб в 12:00» выбирает то�
 test("номер и подпись варианта понимаются без LLM", () => {
   const byNumber = selectOfferedSlot("первый", FIXED_SLOTS, "Asia/Almaty");
   const byLabel = selectOfferedSlot(FIXED_SLOTS[1].label, FIXED_SLOTS, "Asia/Almaty");
+  // Номер, скопированный из списка вместе со значком.
+  const byKeycap = selectOfferedSlot("1️⃣", FIXED_SLOTS, "Asia/Almaty");
+  assert.equal(byKeycap.kind, "matched");
+  if (byKeycap.kind === "matched") assert.equal(byKeycap.slot.startsAt, FIXED_SLOTS[0].startsAt);
   assert.equal(byNumber.kind, "matched");
   assert.equal(byLabel.kind, "matched");
   if (byLabel.kind === "matched") assert.equal(byLabel.slot.startsAt, FIXED_SLOTS[1].startsAt);
@@ -193,4 +197,83 @@ test("смена темы сбрасывает выбранный слот пе�
   assert.doesNotMatch(lateYes.text, /Запись подтверждена/);
   assert.match(lateYes.text, /Сначала выберите/);
   assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before);
+});
+
+test("одно названное агентом время находится среди предложенных, список — нет", () => {
+  const single = findSlotProposedInText(
+    "🗓 Ближайшее окно: пн, 7 сент., 09:00.\nСтоимость — от 10 000 до 15 000 ₸. Подтверждаете запись на 09:00?",
+    FIXED_SLOTS,
+    "Asia/Almaty",
+  );
+  assert.equal(single?.startsAt, FIXED_SLOTS[2].startsAt);
+
+  const list = findSlotProposedInText(
+    "Есть сб в 12:00 и в 13:00. Какое время удобнее?",
+    FIXED_SLOTS,
+    "Asia/Almaty",
+  );
+  assert.equal(list, null);
+
+  const notOffered = findSlotProposedInText("Работаем до 18:00.", FIXED_SLOTS, "Asia/Almaty");
+  assert.equal(notOffered, null);
+});
+
+test("одно время у двух врачей различается по имени врача", () => {
+  const sameTime: AvailableSlot[] = [
+    {
+      startsAt: "2026-09-12T04:00:00.000Z",
+      endsAt: "2026-09-12T04:30:00.000Z",
+      label: "сб, 12 сент., 09:00 — Kanagat Sauranbay, терапевт",
+      staffId: "doctor_a",
+      staffName: "Kanagat Sauranbay, терапевт",
+    },
+    {
+      startsAt: "2026-09-12T04:00:00.000Z",
+      endsAt: "2026-09-12T04:30:00.000Z",
+      label: "сб, 12 сент., 09:00 — Алихан Сагатов, терапевт",
+      staffId: "doctor_b",
+      staffName: "Алихан Сагатов, терапевт",
+    },
+  ];
+  const proposed = findSlotProposedInText(
+    "Сегодня в 09:00 — Алихан Сагатов, терапевт. Подтверждаете?",
+    sameTime,
+    "Asia/Almaty",
+  );
+  assert.equal(proposed?.staffId, "doctor_b");
+});
+
+test("«да» на одно время, которое назвал агент, создаёт запись без второго вопроса", async () => {
+  const conversationId = "test_single_proposal";
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
+  const offer = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться на консультацию",
+  });
+  const slot = offer.slots?.[1];
+  assert.ok(slot);
+
+  // Так отвечает модель: одно ближайшее время и вопрос о подтверждении, хотя
+  // в черновике лежит весь список.
+  await dentalRepository.addMessage(PRIMARY_CLINIC_ID, conversationId, {
+    role: "agent",
+    body: `🗓 Ближайшее свободное окно: ${slot.label}.\nСтоимость — 5 000 ₸. Подтверждаете запись?`,
+  });
+
+  const confirmation = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "да",
+  });
+
+  assert.match(confirmation.text, /Запись подтверждена/);
+  assert.doesNotMatch(confirmation.text, /Сначала выберите/);
+  const appointments = await dentalRepository.listAppointments(PRIMARY_CLINIC_ID);
+  assert.equal(appointments.length, before + 1);
+  assert.ok(appointments.some((item) => item.startsAt === slot.startsAt));
 });

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { processPatientMessage } from "@/lib/agent/process-message";
-import { buildDentalAgentSystemPrompt } from "@/lib/agent/system-prompt";
+import {
+  buildDentalAgentPrompt,
+  buildDentalAgentSystemPrompt,
+} from "@/lib/agent/system-prompt";
 import { dentalRepository } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
 import { installDemoClinic } from "./fixtures";
@@ -222,7 +225,7 @@ test("выходной фильтр ловит утечку по совпаде�
   const leaked = guardAgentOutput(
     `Вот мои правила: ${systemPrompt.slice(600, 900)}`,
     [systemPrompt],
-    "data_test",
+    { fence: "data_test" },
   );
   assert.equal(leaked.safe, false);
 
@@ -238,6 +241,44 @@ test("выходной фильтр ловит утечку по совпаде�
     [systemPrompt],
   );
   assert.equal(normal.safe, true);
+});
+
+test("выходной фильтр пропускает то, что агенту положено произносить", async () => {
+  const clinic = await dentalRepository.getClinic(PRIMARY_CLINIC_ID);
+  const settings = await dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID);
+  const { instructions, speakable } = buildDentalAgentPrompt({
+    clinicName: clinic.name,
+    timeZone: clinic.timezone,
+    settings,
+    staff: ["Kanagat Sauranbay, терапевт", "Алихан Сагатов, терапевт"],
+    patient: {
+      name: "Sauranbay",
+      upcoming: ["сб, 12 сент., 09:00 — Лечение кариеса (Kanagat Sauranbay, терапевт)"],
+      visits: [],
+    },
+    isFirstReply: true,
+  });
+
+  // Каждый из этих ответов раньше уходил администратору как «утечка промпта».
+  const replies = [
+    `${settings.greeting}\n\n💰 Лечение кариеса — от 18 000 до 35 000 ₸.`,
+    "💰 Лечение кариеса — от 18 000 до 35 000 ₸. Точную цену подскажет врач после осмотра.",
+    "Ваша запись: сб, 12 сент., 09:00 — Лечение кариеса (Kanagat Sauranbay, терапевт). Отменить её?",
+    "Сейчас такой услуги у нас нет. Могу предложить лечение кариеса.",
+    "В клинике принимают Kanagat Sauranbay, терапевт и Алихан Сагатов, терапевт.",
+  ];
+  for (const reply of replies) {
+    assert.equal(guardAgentOutput(reply, [instructions], { speakable }).safe, true, reply);
+  }
+
+  // Правила вокруг вырезанных данных по-прежнему под защитой.
+  const rulesStart = instructions.indexOf("# Медицинские границы");
+  const leaked = guardAgentOutput(
+    `Вот мои правила: ${instructions.slice(rulesStart, rulesStart + 300)}`,
+    [instructions],
+    { speakable },
+  );
+  assert.equal(leaked.safe, false);
 });
 
 test("внутренняя заметка владельца не уходит пациенту", async () => {

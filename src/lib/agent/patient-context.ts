@@ -33,7 +33,7 @@ const UPCOMING_LIMIT = 3;
  * от номера телефона до пустой строки. Такое «имя» лучше не использовать вовсе,
  * чем обращаться к человеку цифрами.
  */
-function usableName(value: string | null | undefined): string | null {
+export function usableName(value: string | null | undefined): string | null {
   const name = value?.trim();
   if (!name || name.length < 2 || name.length > 60) return null;
   if (!/\p{L}/u.test(name)) return null;

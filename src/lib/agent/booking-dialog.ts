@@ -124,7 +124,9 @@ function normalize(value: string): string {
     "ертен",
     "бурсигуни",
   ];
-  return normalizePatientMessage(value, vocabulary).canonical
+  // Номер варианта могут прислать значком, скопировав его из списка: «1️⃣».
+  const plainDigits = value.replace(/🔟/gu, "10").replace(/(\d)️?⃣/gu, "$1");
+  return normalizePatientMessage(plainDigits, vocabulary).canonical
     .replace(/[,;]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
@@ -291,6 +293,45 @@ export function selectOfferedSlot(
   if (matches.length === 1) return { kind: "matched", slot: matches[0] };
   if (matches.length > 1) return { kind: "ambiguous", slots: matches };
   return { kind: "not_found" };
+}
+
+const CLOCK_TIME = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/gu;
+
+/**
+ * Слот, который агент сам предложил в своей реплике.
+ *
+ * Модель часто называет одно ближайшее время и сразу спрашивает
+ * «Подтверждаете?», хотя в черновике лежат все варианты из
+ * list_available_slots. Без этой проверки «да» пациента натыкалось на
+ * «сначала выберите вариант» и второй вопрос о том же самом.
+ *
+ * Слот находится, только если в реплике названо ровно одно время и оно есть
+ * среди предложенных. Реплика с несколькими временами — это список, и «да»
+ * в ответ на неё ничего не выбирает.
+ */
+export function findSlotProposedInText(
+  text: string,
+  slots: AvailableSlot[],
+  timeZone: string,
+  now = new Date(),
+): AvailableSlot | null {
+  const times = new Set(
+    [...text.matchAll(CLOCK_TIME)].map((match) => `${match[1].padStart(2, "0")}:${match[2]}`),
+  );
+  if (times.size !== 1) return null;
+  const [time] = times;
+  const candidates = slots.filter((slot) => localSlotParts(slot, timeZone).time === time);
+  if (candidates.length <= 1) return candidates[0] ?? null;
+
+  // Одно время у двух врачей или в разные дни: решают имя врача и дата.
+  const lowered = text.toLowerCase();
+  const byStaff = candidates.filter((slot) => {
+    const name = slot.staffName?.split(",")[0]?.trim().toLowerCase();
+    return Boolean(name) && lowered.includes(name as string);
+  });
+  if (byStaff.length === 1) return byStaff[0];
+  const selection = selectOfferedSlot(text, byStaff.length ? byStaff : candidates, timeZone, now);
+  return selection.kind === "matched" ? selection.slot : null;
 }
 
 export function isExplicitBookingConfirmation(message: string): boolean {

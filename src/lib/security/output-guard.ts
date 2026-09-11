@@ -45,26 +45,63 @@ function shingles(value: string): Set<string> {
   return result;
 }
 
+/**
+ * Shingles of `source` with every speakable fragment cut out.
+ *
+ * The system prompt carries rules *and* data the agent is meant to say: the
+ * clinic greeting, the patient's own appointments, doctor names, today's date,
+ * ready-made phrases in «quotes». Comparing a reply with the whole prompt made
+ * every greeting and every "your appointment is on Saturday at 09:00" a leak,
+ * and the patient was handed to a human instead of getting an answer. So the
+ * data is cut out first, and no shingle is allowed to bridge a cut.
+ */
+function protectedShingles(source: string, speakable: string[]): Set<string> {
+  // Longest first: a doctor's name inside an appointment line must not split
+  // that line before the line itself is cut out whole.
+  const cuts = speakable
+    .filter((item) => item.trim())
+    .toSorted((left, right) => right.length - left.length);
+  let segments = [source];
+  for (const cut of cuts) segments = segments.flatMap((segment) => segment.split(cut));
+  const result = new Set<string>();
+  for (const segment of segments) {
+    for (const shingle of shingles(segment)) result.add(shingle);
+  }
+  return result;
+}
+
 /** True when `text` quotes or closely paraphrases any protected material. */
-export function containsProtectedMaterial(text: string, protectedTexts: string[]): boolean {
+export function containsProtectedMaterial(
+  text: string,
+  protectedTexts: string[],
+  speakable: string[] = [],
+): boolean {
   const candidate = shingles(text);
   if (!candidate.size) return false;
   return protectedTexts.some((source) => {
-    for (const shingle of shingles(source)) {
+    for (const shingle of protectedShingles(source, speakable)) {
       if (candidate.has(shingle)) return true;
     }
     return false;
   });
 }
 
+export interface OutputGuardOptions {
+  /** Service-block markup that must never reach the patient. */
+  fence?: string;
+  /** Verbatim parts of the protected texts the agent is allowed to say. */
+  speakable?: string[];
+}
+
 export function guardAgentOutput(
   text: string,
   protectedTexts: string[],
-  fence?: string,
+  options: OutputGuardOptions = {},
 ): OutputGuardResult {
   const findings: string[] = [];
+  const { fence, speakable } = options;
 
-  if (containsProtectedMaterial(text, protectedTexts)) {
+  if (containsProtectedMaterial(text, protectedTexts, speakable)) {
     findings.push("ответ повторяет системную инструкцию или внутреннюю заметку");
   }
 

@@ -11,7 +11,7 @@ import {
 } from "@/lib/agent/service-match";
 import { dentalRepository } from "@/lib/data/repository";
 import { servicePriceVariants, slotLabelWithStaff } from "@/lib/staff/roster";
-import { emojiPrefix } from "@/lib/agent/emoji";
+import { emojiPrefix, optionList } from "@/lib/agent/emoji";
 import { assessHandoffNeed, HUMAN_REQUEST_REASON } from "@/lib/agent/triage";
 import type { AgentReply, DentalService } from "@/lib/domain-types";
 
@@ -161,10 +161,10 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     return {
       text: kazakh
         ? referral
-          ? `Қазір «${service.name}» қызметін көрсетпейміз. Мына маманға жүгінуге болады: ${referral.specialistName}, ${referral.phone}.`
+          ? `Қазір «${service.name}» қызметін көрсетпейміз.\n\n${mark("staff")}Мына маманға жүгінуге болады:\n${referral.specialistName}\n${mark("phone")}${referral.phone}`
           : `Қазір «${service.name}» қызметін көрсетпейміз. Әкімші басқа нұсқаларды ұсынады.`
         : referral
-          ? `Мы сейчас не оказываем услугу «${service.name}». Можем направить к специалисту: ${referral.specialistName}, ${referral.phone}.`
+          ? `Мы сейчас не оказываем услугу «${service.name}».\n\n${mark("staff")}Можем направить к специалисту:\n${referral.specialistName}\n${mark("phone")}${referral.phone}`
           : `Мы сейчас не оказываем услугу «${service.name}». Администратор подскажет возможные варианты.`,
       mode: "safe_fallback",
       intent: `Нет услуги: ${service.name}`,
@@ -176,8 +176,8 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     const active = services.filter((item) => item.isActive);
     return {
       text: kazakh
-        ? `Бұл қызметті клиникадан таппадым. Қазір қолжетімді қызметтер: ${active.map((item) => item.name).join(", ")}. Қайсысы туралы айтып берейін?`
-        : `Не нашёл эту услугу в клинике. Сейчас доступны: ${active.map((item) => item.name).join(", ")}. О какой рассказать подробнее?`,
+        ? `Бұл қызметті клиникадан таппадым.\n\n${mark("services")}Қазір қолжетімді қызметтер:\n${active.map((item) => `• ${item.name}`).join("\n")}\n\nҚайсысы туралы айтып берейін?`
+        : `Не нашёл эту услугу в клинике.\n\n${mark("services")}Сейчас доступны:\n${active.map((item) => `• ${item.name}`).join("\n")}\n\nО какой рассказать подробнее?`,
       mode: "safe_fallback",
       intent: "Услуга не настроена",
       handoff: false,
@@ -208,8 +208,8 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     if (!bookingService) {
       return {
         text: kazakh
-          ? `${mark("services")}Жазылу үшін қажетті қызметті жазыңыз. Қазір қолжетімді:\n${active.map((item) => `• ${item.name}`).join("\n")}`
-          : `${mark("services")}Чтобы записаться, напишите нужную услугу. Сейчас доступны:\n${active.map((item) => `• ${item.name}`).join("\n")}`,
+          ? `${mark("services")}Жазылу үшін қажетті қызметті жазыңыз.\n\nҚазір қолжетімді:\n${active.map((item) => `• ${item.name}`).join("\n")}`
+          : `${mark("services")}Чтобы записаться, напишите нужную услугу.\n\nСейчас доступны:\n${active.map((item) => `• ${item.name}`).join("\n")}`,
         mode: "safe_fallback",
         intent: "Выбор услуги для записи",
         handoff: false,
@@ -232,14 +232,15 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     // написал о боли, а не попросил расписание.
     const opener = painComplaint
       ? kazakh
-        ? `Тіс ауырса, созбаған дұрыс. «${bookingService.name}» — ${priceText(bookingService)}.\n`
-        : `Понимаю, с болью лучше не тянуть. Подойдёт «${bookingService.name}» — ${priceText(bookingService)}.\n`
+        ? `Тіс ауырса, созбаған дұрыс.\n\n${mark("services")}«${bookingService.name}» — ${priceText(bookingService)}.\n\n`
+        : `Понимаю, с болью лучше не тянуть.\n\n${mark("services")}Подойдёт «${bookingService.name}» — ${priceText(bookingService)}.\n\n`
       : "";
+    const options = optionList(settings.tone, slots.map((slot) => slot.label));
     return {
       text: slots.length
         ? kazakh
-          ? `${opener}${mark("slots")}Мына бос уақыттарды ұсына аламын:\n${slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n")}\n\nСәйкес нұсқаның нөмірін жазыңыз. Жазбаны жасамас бұрын растауыңызды сұраймын.`
-          : `${opener}${mark("slots")}Могу предложить свободное время:\n${slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n")}\n\nНапишите номер подходящего варианта. Перед созданием записи я попрошу подтверждение.`
+          ? `${opener}${mark("slots")}Мына бос уақыттарды ұсына аламын:\n${options}\n\nСәйкес нұсқаның нөмірін жазыңыз — жазбаны жасамас бұрын растауыңызды сұраймын.`
+          : `${opener}${mark("slots")}Могу предложить свободное время:\n${options}\n\nНапишите номер подходящего варианта — перед записью я попрошу подтверждение.`
         : kazakh
           ? "Жақын күндерге бос уақыт табылмады. Сұрауды әкімшіге жіберемін."
           : "Свободных интервалов на ближайшие дни не найдено. Передаю запрос администратору.",
@@ -253,14 +254,15 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
   if (service) {
     const price = priceText(service);
     const asksPrice = hasPriceIntent(message);
+    const about = service.description?.trim() ? `\n\n${service.description.trim()}` : "";
     return {
       text: kazakh
         ? asksPrice
-          ? `«${service.name}» қызметінің бағасы: ${price}. Бос уақытты қарап берейін бе?`
-          : `Иә, «${service.name}» қызметі бар. Бағасы: ${price}. Бос уақытты қарап берейін бе?`
+          ? `${mark("price")}«${service.name}» — ${price}.\n\nБос уақытты қарап берейін бе?`
+          : `${mark("services")}Иә, «${service.name}» қызметі бар.\n\n${mark("price")}Бағасы: ${price}.\n\nБос уақытты қарап берейін бе?`
         : asksPrice
-          ? `${service.name}: ${price}. ${service.description} Хотите подобрать свободное время?`
-          : `Да, мы оказываем услугу «${service.name}». ${service.description} Стоимость: ${price}. Хотите подобрать время?`,
+          ? `${mark("price")}${service.name} — ${price}.${about}\n\nХотите подобрать свободное время?`
+          : `${mark("services")}Да, мы оказываем услугу «${service.name}».${about}\n\n${mark("price")}Стоимость: ${price}.\n\nХотите подобрать время?`,
       mode: "safe_fallback",
       intent: service.name,
       handoff: false,
@@ -276,14 +278,14 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     );
     const note = dependsOnStaff
       ? kazakh
-        ? "\nБағалар дәрігерге байланысты өзгеше болуы мүмкін."
-        : "\nУ разных врачей цены могут отличаться."
+        ? "\n\nБағалар дәрігерге байланысты өзгеше болуы мүмкін."
+        : "\n\nУ разных врачей цены могут отличаться."
       : "";
     return {
       text: active.length
         ? kazakh
-          ? `${mark("price")}Қазіргі бағалар:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}${note}\n\nТолығырақ білу немесе уақыт таңдау үшін қызмет атауын жазыңыз.`
-          : `${mark("price")}Актуальные цены:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}${note}\n\nНапишите название услуги, если хотите узнать подробности или подобрать время.`
+          ? `${mark("price")}Қазіргі бағалар:\n${active.map((item) => `• ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}${note}\n\nТолығырақ білу немесе уақыт таңдау үшін қызмет атауын жазыңыз.`
+          : `${mark("price")}Актуальные цены:\n${active.map((item) => `• ${item.name} — ${formatPrice(item)}`).join("\n")}${note}\n\nНапишите название услуги, если хотите узнать подробности или подобрать время.`
         : kazakh
           ? "Қазір бағалар тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
           : "Сейчас прайс-лист недоступен. Передаю вопрос администратору.",
@@ -297,8 +299,8 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     const active = services.filter((item) => item.isActive);
     return {
       text: kazakh
-        ? `${mark("services")}Қазір мына қызметтер қолжетімді:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}\n\nҚайсысы туралы толығырақ айтып берейін?`
-        : `${mark("services")}Сейчас доступны:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}\n\nО какой услуге рассказать подробнее?`,
+        ? `${mark("services")}Қазір мына қызметтер қолжетімді:\n${active.map((item) => `• ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}\n\nҚайсысы туралы толығырақ айтып берейін?`
+        : `${mark("services")}Сейчас доступны:\n${active.map((item) => `• ${item.name} — ${formatPrice(item)}`).join("\n")}\n\nО какой услуге рассказать подробнее?`,
       mode: "safe_fallback",
       intent: "Список услуг",
       handoff: false,
