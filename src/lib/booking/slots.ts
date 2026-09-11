@@ -274,6 +274,11 @@ export interface SlotCheckInput {
   serviceId: string;
   startsAt: string;
   endsAt: string;
+  /**
+   * Переносимая запись. Своё прежнее время не должно мешать переносу: без этого
+   * сдвиг приёма на полчаса вперёд отказывал бы сам себе как «время занято».
+   */
+  ignoreAppointmentId?: string | null;
 }
 
 export type SlotCheck = { ok: true } | { ok: false; reason: string };
@@ -417,6 +422,7 @@ export async function checkAppointmentSlot(
   // сотрудников ещё не заводили.
   const busy = allAppointments.filter((item) => {
     if (item.status !== "confirmed") return false;
+    if (item.id === input.ignoreAppointmentId) return false;
     if (!provider) return true;
     return !item.staffId || item.staffId === provider.id;
   });

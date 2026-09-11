@@ -94,6 +94,7 @@ test("сообщение со своего номера попадает в ди
     ok: true,
     processed: 1,
     skipped: 0,
+    humanReplies: 0,
     mode: "draft",
   });
 
@@ -116,6 +117,7 @@ test("сообщение с чужого номера не создаёт диа
     ok: true,
     processed: 0,
     skipped: 1,
+    humanReplies: 0,
     mode: null,
   });
 

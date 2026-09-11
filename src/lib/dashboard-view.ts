@@ -148,9 +148,26 @@ export async function loadAppointmentLookup(
   return { services, staff, remindersEnabled: settings.remindersEnabled };
 }
 
+/**
+ * Статус для экрана.
+ *
+ * «Сделано» вычисляется, а не хранится: в базе приём как был подтверждённым,
+ * так и остаётся, а время окончания и так лежит в записи. Отдельного поля и
+ * ночного задания, которое его проставляет, для этого не нужно — а отменённый
+ * приём прошедшим временем «сделанным» не становится.
+ */
+function appointmentStatus(
+  appointment: Appointment,
+  now: number,
+): DashboardAppointment["status"] {
+  if (appointment.status !== "confirmed") return appointment.status;
+  return new Date(appointment.endsAt).getTime() <= now ? "completed" : "confirmed";
+}
+
 export function mapCoreAppointment(
   appointment: Appointment,
   lookup: AppointmentLookup,
+  now = Date.now(),
 ): DashboardAppointment {
   const service = lookup.services.find((item) => item.id === appointment.serviceId);
   // Удалённый сотрудник оставляет запись без имени врача, а не без записи:
@@ -167,7 +184,7 @@ export function mapCoreAppointment(
     staffName: staff ? staffLabel(staff) : null,
     start: appointment.startsAt,
     end: appointment.endsAt,
-    status: appointment.status,
+    status: appointmentStatus(appointment, now),
     source: appointment.source === "whatsapp" ? "agent" : "manual",
     notes: appointment.notes ?? null,
     reminderStatus: !lookup.remindersEnabled
@@ -185,9 +202,10 @@ export async function listDashboardAppointments(
     dentalRepository.listAppointments(clinicId),
     loadAppointmentLookup(clinicId),
   ]);
+  const now = Date.now();
   return appointments
     .toSorted((left, right) => left.startsAt.localeCompare(right.startsAt))
-    .map((appointment) => mapCoreAppointment(appointment, lookup));
+    .map((appointment) => mapCoreAppointment(appointment, lookup, now));
 }
 
 export async function getDashboardOverview(clinicId: string): Promise<Overview> {

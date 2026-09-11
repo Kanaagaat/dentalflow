@@ -793,31 +793,63 @@ export class PostgresDentalRepository implements DentalRepository {
   async updateAppointment(
     clinicId: string,
     appointmentId: string,
-    patch: Pick<Partial<Appointment>, "notes" | "status">,
+    patch: Pick<
+      Partial<Appointment>,
+      "notes" | "status" | "startsAt" | "endsAt" | "staffId" | "reminderSentAt"
+    >,
   ): Promise<Appointment> {
     // Отличать «поле не передали» от «передали null» обязательно: через
     // coalesce администратор не смог бы стереть заметку к записи, и поведение
     // разошлось бы с in-memory реализацией того же контракта.
     const setNotes = "notes" in patch;
     const setStatus = "status" in patch && patch.status !== undefined;
+    const setStartsAt = "startsAt" in patch && patch.startsAt !== undefined;
+    const setEndsAt = "endsAt" in patch && patch.endsAt !== undefined;
+    const setStaffId = "staffId" in patch;
+    const setReminder = "reminderSentAt" in patch;
 
-    const row = await queryOne<AppointmentRow>(
-      `update appointments
-          set notes = case when $4 then $3 else notes end,
-              status = case when $6 then $5 else status end
-        where clinic_id = $1 and id = $2
-        returning ${APPOINTMENT_COLUMNS}`,
-      [
-        clinicId,
-        appointmentId,
-        patch.notes ?? null,
-        setNotes,
-        patch.status ?? null,
-        setStatus,
-      ],
-    );
-    if (!row) throw new Error("Запись не найдена");
-    return toAppointment(row);
+    try {
+      const row = await queryOne<AppointmentRow>(
+        `update appointments
+            set notes            = case when $4 then $3 else notes end,
+                status           = case when $6 then $5 else status end,
+                starts_at        = case when $8 then $7::timestamptz else starts_at end,
+                ends_at          = case when $10 then $9::timestamptz else ends_at end,
+                staff_id         = case when $12 then $11 else staff_id end,
+                reminder_sent_at = case when $14 then $13::timestamptz else reminder_sent_at end
+          where clinic_id = $1 and id = $2
+          returning ${APPOINTMENT_COLUMNS}`,
+        [
+          clinicId,
+          appointmentId,
+          patch.notes ?? null,
+          setNotes,
+          patch.status ?? null,
+          setStatus,
+          patch.startsAt ?? null,
+          setStartsAt,
+          patch.endsAt ?? null,
+          setEndsAt,
+          patch.staffId ?? null,
+          setStaffId,
+          patch.reminderSentAt ?? null,
+          setReminder,
+        ],
+      );
+      if (!row) throw new Error("Запись не найдена");
+      return toAppointment(row);
+    } catch (error) {
+      // Перенос на занятое время ловит то же исключающее ограничение, что и
+      // создание записи. Своё прежнее время строке не мешает: ограничение
+      // сравнивает её с другими строками, а не с собой.
+      if (
+        error instanceof Error &&
+        (error as { code?: string }).code === EXCLUSION_VIOLATION
+      ) {
+        throw new Error("Это время уже занято");
+      }
+      throw error;
+    }
   }
 
   async markReminderSent(

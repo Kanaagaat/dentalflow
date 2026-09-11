@@ -271,34 +271,64 @@ export class MemoryDentalRepository implements DentalRepository {
   async updateAppointment(
     clinicId: string,
     appointmentId: string,
-    patch: Pick<Partial<Appointment>, "notes" | "status">,
+    patch: Pick<
+      Partial<Appointment>,
+      "notes" | "status" | "startsAt" | "endsAt" | "staffId" | "reminderSentAt"
+    >,
   ): Promise<Appointment> {
     const appointment = state().appointments.find(
       (item) => item.clinicId === clinicId && item.id === appointmentId,
     );
     if (!appointment) throw new Error("Запись не найдена");
+
+    const next = { ...appointment, ...patch };
+    // Перенос проверяется тем же правилом, что и создание, — иначе поведение
+    // разошлось бы с исключающим ограничением Postgres.
+    const movesInTime =
+      next.status === "confirmed" &&
+      (next.startsAt !== appointment.startsAt ||
+        next.endsAt !== appointment.endsAt ||
+        (next.staffId ?? null) !== (appointment.staffId ?? null) ||
+        next.status !== appointment.status);
+    if (movesInTime && this.hasOverlap(clinicId, next, appointmentId)) {
+      throw new Error("Это время уже занято");
+    }
+
     Object.assign(appointment, patch, { id: appointment.id, clinicId });
     return appointment;
+  }
+
+  /** Пересечение с чужим подтверждённым приёмом того же врача. */
+  private hasOverlap(
+    clinicId: string,
+    candidate: Pick<Appointment, "startsAt" | "endsAt" | "staffId">,
+    ignoreId?: string,
+  ): boolean {
+    const startsAt = new Date(candidate.startsAt).getTime();
+    const endsAt = new Date(candidate.endsAt).getTime();
+    const staffId = candidate.staffId ?? null;
+    return state().appointments.some((item) => {
+      if (item.clinicId !== clinicId || item.id === ignoreId) return false;
+      if (item.status !== "confirmed") return false;
+      if ((item.staffId ?? null) !== staffId) return false;
+      return (
+        startsAt < new Date(item.endsAt).getTime() &&
+        endsAt > new Date(item.startsAt).getTime()
+      );
+    });
   }
 
   async createAppointment(
     clinicId: string,
     input: NewAppointment,
   ): Promise<Appointment> {
-    const startsAt = new Date(input.startsAt).getTime();
-    const endsAt = new Date(input.endsAt).getTime();
     // Пересечение считается в пределах одного врача — так же, как исключающее
     // ограничение в Postgres. Пока сотрудников нет, staffId пустой у всех
     // записей, и правило совпадает с прежним «одна запись на время».
     const staffId = input.staffId ?? null;
-    const overlap = (await this.listAppointments(clinicId)).some((item) => {
-      if (item.status !== "confirmed") return false;
-      if ((item.staffId ?? null) !== staffId) return false;
-      const existingStart = new Date(item.startsAt).getTime();
-      const existingEnd = new Date(item.endsAt).getTime();
-      return startsAt < existingEnd && endsAt > existingStart;
-    });
-    if (overlap) throw new Error("Это время уже занято");
+    if (this.hasOverlap(clinicId, { ...input, staffId })) {
+      throw new Error("Это время уже занято");
+    }
 
     const appointment: Appointment = {
       ...input,

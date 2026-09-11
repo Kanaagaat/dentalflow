@@ -39,6 +39,42 @@ function reminderText(patientName: string, clinicName: string, dateTime: string)
   );
 }
 
+/** Диалог пациента по его номеру: `wa_<цифры>`. */
+function conversationIdFor(phone: string): string | null {
+  const digits = phoneKey(phone);
+  return digits ? `wa_${digits}` : null;
+}
+
+/**
+ * Кладёт отправленное напоминание в переписку.
+ *
+ * Две причины. Первая: владелец открывает диалог и видит, что клиника писала
+ * пациенту, — раньше напоминание существовало только в логах. Вторая важнее:
+ * Meta возвращает исходящие сообщения эхом, и сообщение, которого нет в
+ * переписке, вебхук примет за ответ живого сотрудника и выключит агента в этом
+ * диалоге.
+ */
+async function recordSentReminder(
+  clinicId: string,
+  patientName: string,
+  patientPhone: string,
+  body: string,
+): Promise<void> {
+  const conversationId = conversationIdFor(patientPhone);
+  if (!conversationId) return;
+  await dentalRepository.ensureConversation(
+    clinicId,
+    conversationId,
+    patientName,
+    phoneKey(patientPhone),
+  );
+  await dentalRepository.addMessage(clinicId, conversationId, {
+    role: "agent",
+    body,
+    deliveryStatus: "sent",
+  });
+}
+
 /**
  * Писал ли пациент за последние сутки.
  *
@@ -52,9 +88,9 @@ async function serviceWindowOpen(
   phone: string,
   now: Date,
 ): Promise<boolean> {
-  const digits = phoneKey(phone);
-  if (!digits) return false;
-  const conversation = await dentalRepository.getConversation(clinicId, `wa_${digits}`);
+  const conversationId = conversationIdFor(phone);
+  if (!conversationId) return false;
+  const conversation = await dentalRepository.getConversation(clinicId, conversationId);
   if (!conversation) return false;
 
   let lastInbound = 0;
@@ -126,6 +162,12 @@ export async function sendDueAppointmentReminders(
 
     if (delivery.sent) {
       await dentalRepository.markReminderSent(clinicId, appointment.id, now.toISOString());
+      await recordSentReminder(
+        clinicId,
+        appointment.patientName,
+        appointment.patientPhone,
+        reminderText(appointment.patientName, clinic.name, dateTime),
+      );
     }
     results.push({ appointmentId: appointment.id, ...delivery });
   }

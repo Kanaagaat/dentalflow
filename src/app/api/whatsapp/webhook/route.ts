@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
 import {
+  extractOutgoingEchoes,
   extractTextMessages,
   getWhatsAppRuntimeStatus,
   isRetryableWhatsAppFailure,
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
   }
 
   const incoming = extractTextMessages(payload);
+  const echoes = extractOutgoingEchoes(payload);
 
   // Meta шлёт номера всех клиник в один вебхук и различает их только полем
   // `phone_number_id`. Клиника берётся из реестра каналов по нему, а не из
@@ -77,8 +79,57 @@ export async function POST(request: Request) {
 
   let processed = 0;
   let skipped = 0;
+  let humanReplies = 0;
   let hasRetryableDeliveryFailure = false;
   let lastMode: string | null = null;
+
+  // Эхо разбирается раньше входящих сообщений: если в том же пакете лежит и
+  // ответ сотрудника, и следующая реплика пациента, агент должен увидеть диалог
+  // уже взятым человеком и промолчать.
+  for (const echo of echoes) {
+    const channel = await channelFor(echo.phoneNumberId);
+    if (!channel || channel.status !== "active") {
+      skipped += 1;
+      continue;
+    }
+    const clinicId = channel.clinicId;
+    const patientPhone = echo.to.replace(/\D/g, "");
+    const conversationId = `wa_${patientPhone}`;
+
+    // Meta повторяет вебхук при любой заминке, а собственные ответы приложения
+    // приходят тем же эхом. Первое отсекается по идентификатору сообщения,
+    // второе — по тексту, который уже лежит в переписке.
+    if (await dentalRepository.hasExternalMessage(clinicId, echo.externalId)) {
+      skipped += 1;
+      continue;
+    }
+    const conversation = await dentalRepository.ensureConversation(
+      clinicId,
+      conversationId,
+      "Пациент WhatsApp",
+      patientPhone,
+    );
+    const ownReply = conversation.messages
+      .slice(-12)
+      .some((item) => item.role !== "patient" && item.body.trim() === echo.body.trim());
+    if (ownReply) {
+      skipped += 1;
+      continue;
+    }
+
+    await dentalRepository.addMessage(clinicId, conversationId, {
+      role: "staff",
+      body: echo.body,
+      externalId: echo.externalId,
+      deliveryStatus: "sent",
+    });
+    // Сотрудник ответил сам — дальше отвечает он. Агент замолкает до тех пор,
+    // пока диалог не вернут ему кнопкой «Вернуть агенту» в админке.
+    if (conversation.status !== "human_active") {
+      await dentalRepository.takeConversation(clinicId, conversationId);
+    }
+    humanReplies += 1;
+  }
 
   for (const message of incoming) {
     const channel = await channelFor(message.phoneNumberId);
@@ -116,10 +167,9 @@ export async function POST(request: Request) {
           clinicId,
           message.externalId,
         );
-        const shouldSend = shouldDeliverWhatsAppReply(
-          runtimeStatus.mode,
-          alreadyDelivered,
-        );
+        const shouldSend =
+          !reply.silent &&
+          shouldDeliverWhatsAppReply(runtimeStatus.mode, alreadyDelivered);
         const delivery = shouldSend
           ? await sendWhatsAppText(
               message.from,
@@ -198,6 +248,7 @@ export async function POST(request: Request) {
     incomingTextMessages: incoming.length,
     processed,
     skipped,
+    humanReplies,
     clinics: settingsByClinic.size,
     mode: lastMode,
   });
@@ -207,6 +258,7 @@ export async function POST(request: Request) {
       ok: !hasRetryableDeliveryFailure,
       processed,
       skipped,
+      humanReplies,
       mode: lastMode,
     },
     { status: hasRetryableDeliveryFailure ? 503 : 200 },

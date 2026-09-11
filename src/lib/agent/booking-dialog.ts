@@ -305,3 +305,39 @@ export function isBookingCancellation(message: string): boolean {
   const value = normalize(message);
   return /(?:^|\s)(?:нет|не\s+подходит|другой|другое|отмена|отменить|передумал\p{L}*|жок|болмайды|баска|керек\s+емес)(?=\s|$)/u.test(value);
 }
+
+/**
+ * Пациент просит отменить уже созданную запись.
+ *
+ * Отличается от `isBookingCancellation`: та отвечает на вопрос «отказывается ли
+ * пациент от предложенного слота», а эта — «просит ли он отменить приём,
+ * который уже стоит в календаре». Одно слово «нет» здесь не подходит: отменять
+ * приём по нему нельзя.
+ */
+export function isAppointmentCancelIntent(message: string): boolean {
+  const value = normalize(message);
+  if (/(?:отмен|аннулир)\p{L}*\s+(?:мою\s+|свою\s+)?(?:запис\p{L}*|прием|приём|визит\p{L}*)/u.test(value)) {
+    return true;
+  }
+  if (/(?:запис\p{L}*|прием|приём|визит\p{L}*)\s+(?:надо\s+|нужно\s+)?отмен\p{L}*/u.test(value)) {
+    return true;
+  }
+  if (/(?:не\s+смогу|не\s+получится|не\s+могу)\s+(?:прийти|подойти|приехать|быть)/u.test(value)) {
+    return true;
+  }
+  if (/(?:^|\s)не\s+приду(?=\s|[!?.,]|$)/u.test(value)) return true;
+  return /(?:бас\s+тарт\p{L}*|бара\s+алмаймын|келе\s+алмаймын)/u.test(value);
+}
+
+/** Пациент просит перенести приём на другое время. */
+export function isAppointmentRescheduleIntent(message: string): boolean {
+  const value = normalize(message);
+  if (/(?:перенес\p{L}*|перенест\p{L}*|перезапиш\p{L}*|перезапис\p{L}*|сдвин\p{L}*)/u.test(value)) {
+    return true;
+  }
+  if (/(?:поменя\p{L}*|измен\p{L}*|друг\p{L}*)\s+(?:время|день|дату|дат\p{L}*)/u.test(value)) {
+    return true;
+  }
+  if (/на\s+друг\p{L}*\s+(?:время|день|дату)/u.test(value)) return true;
+  return /(?:ауыстыр\p{L}*|баска\s+(?:уакытка|кунге))/u.test(value);
+}

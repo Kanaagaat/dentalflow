@@ -168,6 +168,13 @@ export interface BookingDraft {
   serviceId: string;
   offeredSlots: AvailableSlot[];
   selectedStartsAt: string | null;
+  /**
+   * Заполнено — пациент выбирает не новое время, а новое время для уже
+   * существующей записи. Подтверждение в этом случае переносит её, а не создаёт
+   * вторую: без этого поля «да» после списка слотов оставляло бы пациента с
+   * двумя приёмами вместо одного перенесённого.
+   */
+  rescheduleAppointmentId?: string | null;
   updatedAt: string;
 }
 
@@ -212,6 +219,12 @@ export interface AgentReply {
   mode: "ai" | "safe_fallback";
   intent: string;
   handoff: boolean;
+  /**
+   * Агент намеренно молчит: диалог ведёт человек. Такой ответ не сохраняется в
+   * переписке и не уходит пациенту — иначе агент говорил бы поверх
+   * администратора, который прямо сейчас отвечает сам.
+   */
+  silent?: boolean;
   slots?: AvailableSlot[];
   /** A provider retry that was already processed by this repository instance. */
   duplicate?: boolean;

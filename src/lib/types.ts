@@ -72,7 +72,13 @@ export interface Schedule {
   exceptions: AvailabilityException[]
 }
 
-export type AppointmentStatus = "confirmed" | "pending" | "cancelled"
+/**
+ * `completed` не хранится в базе, а выводится из времени приёма: подтверждённая
+ * запись, у которой время уже прошло, показывается как «Сделано». Иначе вчерашний
+ * приём до конца недели висит в календаре как предстоящий, и владелец не видит
+ * разницы между «пациент был» и «пациент придёт».
+ */
+export type AppointmentStatus = "confirmed" | "pending" | "cancelled" | "completed"
 
 export type AppointmentSource = "agent" | "manual"
 

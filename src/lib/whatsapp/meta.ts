@@ -99,6 +99,8 @@ export function isRetryableWhatsAppFailure(
 
 interface MetaTextMessage {
   from: string;
+  /** Есть только у эха исходящего сообщения: номер пациента. */
+  to?: string;
   id: string;
   timestamp: string;
   type: string;
@@ -112,6 +114,12 @@ interface MetaWebhookPayload {
         metadata?: { phone_number_id?: string };
         contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
         messages?: MetaTextMessage[];
+        /**
+         * Сообщения, отправленные самим бизнесом, — в том числе набранные
+         * вручную в приложении WhatsApp Business. Приходят, только если в
+         * настройках вебхука Meta включено поле `message_echoes`.
+         */
+        message_echoes?: MetaTextMessage[];
       };
     }>;
   }>;
@@ -121,6 +129,21 @@ export interface IncomingWhatsAppMessage {
   externalId: string;
   from: string;
   patientName: string;
+  body: string;
+  phoneNumberId: string;
+}
+
+/**
+ * Исходящее сообщение клиники, о котором Meta сообщила эхом.
+ *
+ * Нужно ровно для одного: понять, что пациенту ответил живой сотрудник со
+ * своего телефона. Пока агент об этом не знает, он продолжает отвечать
+ * параллельно с человеком, и пациент получает два разных ответа на один вопрос.
+ */
+export interface OutgoingWhatsAppEcho {
+  externalId: string;
+  /** Номер пациента, которому ушло сообщение. */
+  to: string;
   body: string;
   phoneNumberId: string;
 }
@@ -224,6 +247,31 @@ export function extractTextMessages(rawPayload: unknown): IncomingWhatsAppMessag
           body,
           phoneNumberId,
         });
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Эхо исходящих сообщений клиники.
+ *
+ * Пустой список — обычное дело: поле `message_echoes` подписывается в настройках
+ * вебхука Meta отдельно, и без подписки эта ветка просто молчит.
+ */
+export function extractOutgoingEchoes(rawPayload: unknown): OutgoingWhatsAppEcho[] {
+  if (!rawPayload || typeof rawPayload !== "object") return [];
+  const payload = rawPayload as MetaWebhookPayload;
+  const result: OutgoingWhatsAppEcho[] = [];
+  for (const entry of payload.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      const value = change.value;
+      const phoneNumberId = value?.metadata?.phone_number_id ?? "";
+      for (const message of value?.message_echoes ?? []) {
+        const body = message.text?.body?.trim();
+        const to = message.to?.trim();
+        if (message.type !== "text" || !body || !to) continue;
+        result.push({ externalId: message.id, to, body, phoneNumberId });
       }
     }
   }

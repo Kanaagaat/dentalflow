@@ -56,5 +56,11 @@ export async function POST(request: Request) {
     runtimeMode: "automatic",
     ...parsed.data,
   });
-  return NextResponse.json(reply);
+  // Пациенту в WhatsApp молчание агента и есть ответ, но на экране проверки
+  // пустой пузырь выглядел бы как сбой. Здесь тишину нужно назвать словами.
+  return NextResponse.json(
+    reply.silent
+      ? { ...reply, text: "Агент молчит: диалог уже ведёт администратор." }
+      : reply,
+  );
 }

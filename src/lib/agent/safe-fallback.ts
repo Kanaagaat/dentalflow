@@ -1,33 +1,20 @@
 import { listAvailableSlots } from "@/lib/booking/slots";
 import { foldKazakhText, formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
+import {
+  isAppointmentCancelIntent,
+  isAppointmentRescheduleIntent,
+} from "@/lib/agent/booking-dialog";
+import {
+  findConsultationService,
+  matchServiceByText,
+} from "@/lib/agent/service-match";
 import { dentalRepository } from "@/lib/data/repository";
 import { servicePriceVariants, slotLabelWithStaff } from "@/lib/staff/roster";
+import { emojiPrefix } from "@/lib/agent/emoji";
+import { assessHandoffNeed, HUMAN_REQUEST_REASON } from "@/lib/agent/triage";
 import type { AgentReply, DentalService } from "@/lib/domain-types";
 
-const EMERGENCY_WORDS = [
-  "сильная боль",
-  "опух",
-  "отек",
-  "отёк",
-  "кровотечение",
-  "температура",
-  "не могу дышать",
-  "травма",
-  "катты ауырады",
-  "исип кетті",
-  "кан кету",
-  "дем ала алмаймын",
-  "жаракат",
-];
-const HUMAN_REQUEST_PATTERNS = [
-  /^(?:человек|администратор|оператор)[.!?]?$/u,
-  /(?:позовите|пригласите|подключите|дайте|нужен|нужна|хочу)\s+(?:живого\s+)?(?:человека|администратора|оператора)/u,
-  /(?:пусть|может)\s+(?:мне\s+)?(?:позвонит|ответит|напишет)\s+(?:человек|администратор|оператор)/u,
-  /(?:администратормен|оператормен)\s+(?:сойлес|сөйлес|байланыс)/u,
-  /(?:адамды|администраторды|операторды)\s+(?:косыңыз|қосыңыз|шакырыныз|шақырыңыз)/u,
-  /^(?:адам|администратор|оператор)[.!?]?$/u,
-];
 const BOOKING_WORDS = [
   "запис",
   "свободн",
@@ -51,6 +38,17 @@ const UNKNOWN_DENTAL_TOPICS = [
   "тазалау",
   "агарту",
 ];
+/**
+ * Жалоба на зуб без названия услуги.
+ *
+ * Пациент почти никогда не пишет «первичная консультация» — он пишет «зуб
+ * болит». Раньше такое сообщение попадало в общий ответ «я виртуальный
+ * администратор, чем помочь?», хотя помочь тут можно сразу: назвать осмотр и
+ * предложить ближайшее время.
+ */
+const PAIN_COMPLAINT_PATTERN =
+  /(?:^|\s)(?:бол(?:ит|ят|ь|и|ел\p{L}*|ьно)|ноет|ноют|сыздап|ауыр(?:ад\p{L}*|ып|ы|у)?|сколол\p{L}*|откол(?:ол|олс|ся)\p{L}*|треснул\p{L}*|чувствительн\p{L}*)(?=\s|[!?.,]|$)/u;
+
 const SERVICE_LIST_PATTERNS = [
   /(?:какие|какой)\s+(?:у\s+вас\s+)?услуг/u,
   /что\s+(?:вы\s+)?лечите/u,
@@ -68,14 +66,6 @@ const HOW_TO_BOOK_PATTERNS = [
 
 function normalize(value: string, vocabulary: string[] = []) {
   return normalizePatientMessage(value, vocabulary).canonical;
-}
-
-function matchService(message: string, services: DentalService[]): DentalService | undefined {
-  const vocabulary = services.flatMap((service) => [service.name, ...service.aliases]);
-  const normalized = normalize(message, vocabulary);
-  return services.find((service) =>
-    [service.name, ...service.aliases].some((alias) => normalized.includes(foldKazakhText(alias))),
-  );
 }
 
 function hasPriceIntent(message: string): boolean {
@@ -104,17 +94,6 @@ export function formatPrice(service: DentalService, language: "ru" | "kk" = "ru"
     : "точная стоимость определяется после осмотра";
 }
 
-export function getSafetyReason(message: string): string | null {
-  const normalized = normalize(message);
-  if (EMERGENCY_WORDS.some((word) => normalized.includes(normalize(word)))) {
-    return "Возможное срочное медицинское обращение";
-  }
-  if (HUMAN_REQUEST_PATTERNS.some((pattern) => pattern.test(normalized))) {
-    return "Пациент попросил подключить человека";
-  }
-  return null;
-}
-
 export async function createSafeFallbackReply(clinicId: string, message: string): Promise<AgentReply> {
   const services = await dentalRepository.listServices(clinicId);
   const settings = await dentalRepository.getAgentSettings(clinicId);
@@ -134,12 +113,14 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
       .map((variant) => `${variant.label} — ${formatPrice(variant.service, kazakh ? "kk" : "ru")}`)
       .join("; ");
   };
+  /** Значок для блока. В формальном тоне возвращает пустую строку. */
+  const mark = (key: Parameters<typeof emojiPrefix>[1]) => emojiPrefix(settings.tone, key);
   const serviceVocabulary = services.flatMap((service) => [service.name, ...service.aliases]);
   const normalized = normalize(message, [...serviceVocabulary, ...UNKNOWN_DENTAL_TOPICS]);
   const kazakh = isKazakhMessage(message);
-  const safetyReason = getSafetyReason(message);
-  if (safetyReason) {
-    const humanRequested = safetyReason === "Пациент попросил подключить человека";
+  const handoffNeed = assessHandoffNeed(message);
+  if (handoffNeed) {
+    const humanRequested = handoffNeed.reason === HUMAN_REQUEST_REASON;
     return {
       text: humanRequested
         ? kazakh
@@ -149,12 +130,32 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
           ? "Хабарламаңызды әкімшіге жіберемін. Жағдайыңыз тез нашарласа немесе өміріңізге қауіп төнсе, шұғыл медициналық көмекке жүгініңіз."
           : settings.emergencyText,
       mode: "safe_fallback",
-      intent: safetyReason,
+      intent: handoffNeed.reason,
       handoff: true,
     };
   }
 
-  const service = matchService(message, services);
+  // Отмену и перенос ведёт агент с моделью: там есть инструменты и состояние
+  // диалога. Детерминированный режим включается, когда модель недоступна, и
+  // трогать чужой календарь вслепую здесь нельзя — но и молчать нельзя: приём
+  // останется занятым, а пациент не придёт.
+  if (isAppointmentCancelIntent(message) || isAppointmentRescheduleIntent(message)) {
+    const cancels = isAppointmentCancelIntent(message);
+    return {
+      text: kazakh
+        ? cancels
+          ? "Жазбаңызды әкімшіге жіберемін — ол оны жойып, растайды."
+          : "Ауыстыру туралы өтінішіңізді әкімшіге жібердім — ол жаңа уақытты ұсынады."
+        : cancels
+          ? "Передаю вашу просьбу администратору — он отменит запись и подтвердит это здесь."
+          : "Передаю просьбу о переносе администратору — он предложит новое время в этом чате.",
+      mode: "safe_fallback",
+      intent: cancels ? "Отмена записи" : "Перенос записи",
+      handoff: true,
+    };
+  }
+
+  const service = matchServiceByText(message, services);
   if (service && !service.isActive) {
     const referral = service.referral;
     return {
@@ -183,29 +184,12 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     };
   }
 
-  const asksBooking = BOOKING_WORDS.some((word) => normalized.includes(word));
+  // Жалоба на боль — тоже запрос на приём, просто выраженный словами пациента.
+  const painComplaint = PAIN_COMPLAINT_PATTERN.test(normalized);
+  const asksBooking = BOOKING_WORDS.some((word) => normalized.includes(word)) || painComplaint;
   if (asksBooking) {
     const active = services.filter((item) => item.isActive);
-    const asksHowToBook = HOW_TO_BOOK_PATTERNS.some((pattern) => pattern.test(normalized));
-    if (!service && asksHowToBook) {
-      return {
-        text: active.length
-          ? kazakh
-            ? `Жазылу үшін қажетті қызметті жазыңыз. Қазір қолжетімді:\n${active.map((item) => `• ${item.name}`).join("\n")}`
-            : `Чтобы записаться, напишите нужную услугу. Сейчас доступны:\n${active.map((item) => `• ${item.name}`).join("\n")}`
-          : kazakh
-            ? "Қазір қызметтер тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
-            : "Сейчас список услуг недоступен. Передаю запрос администратору.",
-        mode: "safe_fallback",
-        intent: "Выбор услуги для записи",
-        handoff: active.length === 0,
-      };
-    }
-    const bookingService =
-      service ??
-      active.find((item) => item.id === "service_consultation") ??
-      active[0];
-    if (!bookingService) {
+    if (active.length === 0) {
       return {
         text: kazakh
           ? "Қазір қызметтер тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
@@ -213,6 +197,22 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
         mode: "safe_fallback",
         intent: "Запись на приём",
         handoff: true,
+      };
+    }
+    // Услуга либо названа пациентом, либо это осмотр. Третьего варианта нет:
+    // подставлять первую услугу каталога — значит предлагать человеку с болью
+    // брекеты только потому, что они стоят в списке первыми.
+    const asksHowToBook = HOW_TO_BOOK_PATTERNS.some((pattern) => pattern.test(normalized));
+    const bookingService =
+      service ?? (asksHowToBook ? undefined : findConsultationService(active));
+    if (!bookingService) {
+      return {
+        text: kazakh
+          ? `${mark("services")}Жазылу үшін қажетті қызметті жазыңыз. Қазір қолжетімді:\n${active.map((item) => `• ${item.name}`).join("\n")}`
+          : `${mark("services")}Чтобы записаться, напишите нужную услугу. Сейчас доступны:\n${active.map((item) => `• ${item.name}`).join("\n")}`,
+        mode: "safe_fallback",
+        intent: "Выбор услуги для записи",
+        handoff: false,
       };
     }
     const duration = bookingService?.durationMinutes ?? 60;
@@ -228,11 +228,18 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
         providers,
       ),
     }));
+    // Со словами сочувствия и названием услуги, а не сухим списком: пациент
+    // написал о боли, а не попросил расписание.
+    const opener = painComplaint
+      ? kazakh
+        ? `Тіс ауырса, созбаған дұрыс. «${bookingService.name}» — ${priceText(bookingService)}.\n`
+        : `Понимаю, с болью лучше не тянуть. Подойдёт «${bookingService.name}» — ${priceText(bookingService)}.\n`
+      : "";
     return {
       text: slots.length
         ? kazakh
-          ? `Мына бос уақыттарды ұсына аламын:\n${slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n")}\n\nСәйкес нұсқаның нөмірін жазыңыз. Жазбаны жасамас бұрын растауыңызды сұраймын.`
-          : `Могу предложить свободное время:\n${slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n")}\n\nНапишите номер подходящего варианта. Перед созданием записи я попрошу подтверждение.`
+          ? `${opener}${mark("slots")}Мына бос уақыттарды ұсына аламын:\n${slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n")}\n\nСәйкес нұсқаның нөмірін жазыңыз. Жазбаны жасамас бұрын растауыңызды сұраймын.`
+          : `${opener}${mark("slots")}Могу предложить свободное время:\n${slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n")}\n\nНапишите номер подходящего варианта. Перед созданием записи я попрошу подтверждение.`
         : kazakh
           ? "Жақын күндерге бос уақыт табылмады. Сұрауды әкімшіге жіберемін."
           : "Свободных интервалов на ближайшие дни не найдено. Передаю запрос администратору.",
@@ -275,8 +282,8 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     return {
       text: active.length
         ? kazakh
-          ? `Қазіргі бағалар:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}${note}\n\nТолығырақ білу немесе уақыт таңдау үшін қызмет атауын жазыңыз.`
-          : `Актуальные цены:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}${note}\n\nНапишите название услуги, если хотите узнать подробности или подобрать время.`
+          ? `${mark("price")}Қазіргі бағалар:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}${note}\n\nТолығырақ білу немесе уақыт таңдау үшін қызмет атауын жазыңыз.`
+          : `${mark("price")}Актуальные цены:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}${note}\n\nНапишите название услуги, если хотите узнать подробности или подобрать время.`
         : kazakh
           ? "Қазір бағалар тізімі қолжетімсіз. Сұрауды әкімшіге жіберемін."
           : "Сейчас прайс-лист недоступен. Передаю вопрос администратору.",
@@ -290,18 +297,23 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     const active = services.filter((item) => item.isActive);
     return {
       text: kazakh
-        ? `Қазір мына қызметтер қолжетімді:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}\n\nҚайсысы туралы толығырақ айтып берейін?`
-        : `Сейчас доступны:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}\n\nО какой услуге рассказать подробнее?`,
+        ? `${mark("services")}Қазір мына қызметтер қолжетімді:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item, "kk")}`).join("\n")}\n\nҚайсысы туралы толығырақ айтып берейін?`
+        : `${mark("services")}Сейчас доступны:\n${active.map((item, index) => `${index + 1}. ${item.name} — ${formatPrice(item)}`).join("\n")}\n\nО какой услуге рассказать подробнее?`,
       mode: "safe_fallback",
       intent: "Список услуг",
       handoff: false,
     };
   }
 
+  // Приветствие из настроек, а не зашитая фраза: владелец правит его в админке,
+  // и раньше это поле не влияло вообще ни на что.
+  const greeting = settings.greeting.trim();
   return {
     text: kazakh
-      ? "Мен клиниканың виртуалды әкімшісімін. Қызметтер мен бағалар туралы айтып, қабылдауға уақыт таңдауға көмектесемін. Не білгіңіз келеді?"
-      : "Я виртуальный администратор клиники. Могу рассказать об услугах и ценах или помочь выбрать время записи. Что вас интересует?",
+      ? `${mark("greeting")}Мен клиниканың виртуалды әкімшісімін. Қызметтер мен бағалар туралы айтып, қабылдауға уақыт таңдауға көмектесемін. Не білгіңіз келеді?`
+      : greeting
+        ? `${mark("greeting")}${greeting}`
+        : `${mark("greeting")}Я виртуальный администратор клиники. Могу рассказать об услугах и ценах или помочь выбрать время записи. Что вас интересует?`,
     mode: "safe_fallback",
     intent: "Неопределённый запрос",
     handoff: false,
