@@ -80,6 +80,19 @@
   white-space: nowrap;
 }
 
+/* До 380px ячейка уже «Расписания» в 12px: подпись уменьшаем, а не режем. */
+@media (max-width: 380px) {
+  .tab {
+    padding-inline: 0;
+    font-size: 11px;
+    letter-spacing: -0.01em;
+  }
+
+  .tabIcon {
+    width: 44px;
+  }
+}
+
 .sheet {
   inset: auto 0 0;
   width: 100%;

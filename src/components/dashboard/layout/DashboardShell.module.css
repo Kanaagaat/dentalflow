@@ -166,6 +166,12 @@
   white-space: nowrap;
 }
 
+/* Оба блока прижаты вниз через margin-top: auto; без этого свободное место
+   делилось между ними, и режим агента повисал посреди сайдбара. */
+.agentMode + .account {
+  margin-top: 0;
+}
+
 .logout {
   display: inline-flex;
   align-items: center;
