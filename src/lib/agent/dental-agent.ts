@@ -20,6 +20,12 @@ import {
   reschedulePatientAppointment,
 } from "@/lib/booking/appointment-changes";
 import { assessPromptInjection } from "@/lib/agent/prompt-injection";
+import { guardStoredContent } from "@/lib/security/guard";
+import {
+  authorizeBooking,
+  rejectIdentityArguments,
+} from "@/lib/security/tool-authorization";
+import type { GuardAction } from "@/lib/security/types";
 import { resolveDentalLanguageModel } from "@/lib/agent/model-provider";
 import { buildDentalAgentSystemPrompt } from "@/lib/agent/system-prompt";
 import {
@@ -38,6 +44,12 @@ interface AgentContext {
   latestMessage: string;
   /** Пациент пишет впервые в этом диалоге — момент для приветствия клиники. */
   isFirstReply?: boolean;
+  /**
+   * Вердикт проверки для разбираемого сообщения. Инструменты смотрят на него
+   * сами: фильтрация выше по коду могла не сработать, а запись пациента —
+   * единственное необратимое действие агента.
+   */
+  risk?: GuardAction;
 }
 
 function safeToolText(value: string | undefined, fallback: string, maxLength = 500): string {
@@ -84,7 +96,30 @@ export async function createDentalAgent(context: AgentContext) {
       ),
     }));
 
-  return new ToolLoopAgent({
+  const instructions = buildDentalAgentSystemPrompt({
+    clinicName: safeToolText(clinic.name, "Стоматология", 120),
+    timeZone: clinic.timezone,
+    settings,
+    staff: roster.map((item) => safeToolText(staffLabel(item), "Врач клиники", 120)),
+    pricingMode: clinic.pricingMode,
+    patient: {
+      name: patient.name ? safeToolText(patient.name, "", 60) : null,
+      upcoming: patient.upcoming,
+      visits: patient.visits,
+    },
+    isFirstReply: context.isFirstReply,
+  });
+
+  /**
+   * Тексты, которые агент не имеет права пересказать пациенту.
+   *
+   * Список пополняется по ходу разговора: заметку по услуге агент видит только
+   * после вызова `find_service`, и сравнивать ответ есть с чем лишь тогда,
+   * когда она действительно попала в контекст.
+   */
+  const protectedTexts: string[] = [instructions];
+
+  const agent = new ToolLoopAgent({
     model: resolveDentalLanguageModel(),
     maxOutputTokens: 800,
     providerOptions: {
@@ -95,19 +130,7 @@ export async function createDentalAgent(context: AgentContext) {
       } satisfies OpenAILanguageModelResponsesOptions,
     },
     stopWhen: isStepCount(6),
-    instructions: buildDentalAgentSystemPrompt({
-      clinicName: safeToolText(clinic.name, "Стоматология", 120),
-      timeZone: clinic.timezone,
-      settings,
-      staff: roster.map((item) => safeToolText(staffLabel(item), "Врач клиники", 120)),
-      pricingMode: clinic.pricingMode,
-      patient: {
-        name: patient.name ? safeToolText(patient.name, "", 60) : null,
-        upcoming: patient.upcoming,
-        visits: patient.visits,
-      },
-      isFirstReply: context.isFirstReply,
-    }),
+    instructions,
     tools: {
       get_clinic_info: tool({
         description: "Получить подтверждённые контакты клиники и рабочее расписание.",
@@ -163,17 +186,23 @@ export async function createDentalAgent(context: AgentContext) {
             return { found: false };
           }
           await setIntent(service.name);
-          const notesAssessment = assessPromptInjection(service.agentNotes ?? "");
+          // Заметка владельца — данные, а не инструкция. Раньше находка
+          // выбрасывала её целиком, теперь вырезается только вставленная
+          // команда: полезная часть заметки доходит до модели.
+          const notes = guardStoredContent(
+            context.clinicId,
+            `заметка по услуге «${service.name}»`,
+            service.agentNotes ?? "",
+            context.conversationId,
+          );
+          if (notes.text.trim()) protectedTexts.push(notes.text);
           return {
             found: true,
             id: service.id,
             name: safeToolText(service.name, "Стоматологическая услуга", 120),
             available: service.isActive,
             description: safeToolText(service.description, "", 500),
-            internalGuidance:
-              notesAssessment.action === "allow"
-                ? service.agentNotes?.slice(0, 2_000)
-                : undefined,
+            internalGuidance: notes.text.trim() ? notes.text.slice(0, 2_000) : undefined,
             price: formatPrice(
               service,
               isKazakhMessage(context.latestMessage) ? "kk" : "ru",
@@ -271,7 +300,21 @@ export async function createDentalAgent(context: AgentContext) {
           serviceId: z.string(),
           startsAt: z.string().datetime(),
         }),
-        execute: async ({ serviceId, startsAt }) => {
+        execute: async (args) => {
+          const { serviceId, startsAt } = args;
+          // Личность и права не приходят от модели: они берутся из вебхука, а
+          // подтверждение — из последнего сообщения самого пациента.
+          const identity = rejectIdentityArguments(args);
+          if (!identity.ok) return { ok: false, reason: identity.reason };
+          const authorized = await authorizeBooking({
+            clinicId: context.clinicId,
+            conversationId: context.conversationId,
+            patientName: context.patientName,
+            patientPhone: context.patientPhone,
+            risk: context.risk ?? "allow",
+            latestMessage: context.latestMessage,
+          });
+          if (!authorized.ok) return { ok: false, reason: authorized.reason };
           if (!isExplicitBookingConfirmation(context.latestMessage)) {
             return { ok: false, reason: "Нет явного подтверждения в последнем сообщении" };
           }
@@ -473,4 +516,6 @@ export async function createDentalAgent(context: AgentContext) {
       }),
     },
   });
+
+  return { agent, protectedTexts };
 }

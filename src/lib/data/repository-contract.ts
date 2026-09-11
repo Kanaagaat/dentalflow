@@ -10,6 +10,7 @@ import type {
   DentalService,
   Message,
   MessageDeliveryStatus,
+  Patient,
   StaffMember,
 } from "@/lib/domain-types";
 
@@ -17,6 +18,16 @@ export type NewAppointment = Omit<
   Appointment,
   "id" | "clinicId" | "createdAt" | "status"
 >;
+
+export interface NewPatient {
+  name: string;
+  phone: string;
+  birthDate?: string | null;
+  notes?: string | null;
+}
+
+/** Правка карточки: любое подмножество полей, но не пустое. */
+export type PatientPatch = Partial<NewPatient>;
 
 export type NewMessage = Omit<
   Message,
@@ -122,6 +133,32 @@ export interface DentalRepository {
     appointmentId: string,
     sentAt: string,
   ): Promise<Appointment>;
+
+  /**
+   * Картотека пациентов, заведённая владельцем.
+   *
+   * Только сохранённые строки: людей, известных по записям и диалогам,
+   * добавляет слой представления — хранилище о них ничего не знает.
+   */
+  listPatients(clinicId: string): Promise<Patient[]>;
+  getPatient(clinicId: string, patientId: string): Promise<Patient | null>;
+  /** Поиск по номеру в любом написании: сравнение идёт по `phoneKey`. */
+  findPatientByPhone(clinicId: string, phone: string): Promise<Patient | null>;
+  /**
+   * Заводит карточку. Отказывает, если номер уже есть в картотеке этой клиники:
+   * две карточки на один телефон означают две истории одного человека.
+   */
+  createPatient(
+    clinicId: string,
+    input: NewPatient,
+    source?: Patient["source"],
+  ): Promise<Patient>;
+  updatePatient(
+    clinicId: string,
+    patientId: string,
+    patch: PatientPatch,
+  ): Promise<Patient>;
+  deletePatient(clinicId: string, patientId: string): Promise<boolean>;
 
   listConversations(clinicId: string): Promise<Conversation[]>;
   getConversation(

@@ -143,3 +143,19 @@ export const appointmentInputSchema = z.object({
   durationMinutes: z.number().int().min(15).max(240).optional(),
   notes: z.string().trim().max(2000).optional(),
 })
+
+export const patientInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  phone: z.string().trim().min(5).max(32),
+  birthDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+})
+
+/** Правка карточки: любое подмножество полей, но хотя бы одно. */
+export const patientPatchSchema = patientInputSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, { message: "Нечего сохранять" })

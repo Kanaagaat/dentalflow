@@ -84,3 +84,29 @@ export function resolveDentalLanguageModel() {
   }
   return status.model;
 }
+
+/**
+ * Модель для классификатора безопасности.
+ *
+ * По умолчанию та же, что у агента, и через того же провайдера: у клиники с
+ * прямым ключом OpenAI не должно оказаться так, что агент работает, а проверка
+ * молча выключена, потому что искала ключ шлюза. `AI_GUARD_MODEL` переопределяет
+ * только имя модели — обычно ради модели подешевле.
+ */
+export function resolveGuardLanguageModel() {
+  const override = environmentValue("AI_GUARD_MODEL");
+  const status = getAIModelStatus();
+  if (status.provider === "openai") {
+    const model = override ? directModelId(override) : status.model;
+    return createOpenAI({ apiKey: directOpenAIKey().value })(model);
+  }
+  return override ? gatewayModelId(override) : status.model;
+}
+
+/** Имя модели проверки для журнала: объект модели в аудит не положишь. */
+export function guardModelName(): string {
+  const override = environmentValue("AI_GUARD_MODEL");
+  const status = getAIModelStatus();
+  if (!override) return status.model;
+  return status.provider === "openai" ? directModelId(override) : gatewayModelId(override);
+}

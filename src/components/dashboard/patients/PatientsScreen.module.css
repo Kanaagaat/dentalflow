@@ -1,0 +1,260 @@
+.savedMessage {
+  margin-bottom: var(--space-4);
+}
+
+.formPanel {
+  margin-bottom: var(--space-5);
+}
+
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.searchIcon {
+  position: absolute;
+  left: var(--space-3);
+  color: var(--color-text-subtle);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  padding-left: 38px;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.table th {
+  padding: 0 var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: var(--space-3) var(--space-3) var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Одна ячейка — один элемент: иначе в мобильной сетке «label / value»
+   бейдж и подпись о ближайшей записи уезжают в колонку подписи. */
+.identity,
+.visitsCell {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.name {
+  font-weight: 500;
+}
+
+.phone {
+  color: var(--color-accent-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.phone:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  color: var(--color-text-subtle);
+}
+
+.visits {
+  white-space: nowrap;
+}
+
+.nextVisit {
+  color: var(--color-accent-strong);
+  font-size: 14px;
+}
+
+.note {
+  display: block;
+  max-width: 34ch;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.rowActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.conversationLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-target);
+  height: var(--tap-target);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+}
+
+.conversationLink:hover {
+  background-color: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.confirmText {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.editCell {
+  padding: var(--space-4) 0;
+}
+
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.formGrid {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.notesInput {
+  min-height: 76px;
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+@media (min-width: 760px) {
+  .formGrid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.9fr);
+    align-items: start;
+  }
+
+  .search {
+    width: 260px;
+  }
+}
+
+/* На узких экранах таблица превращается в карточки.
+   Заголовки остаются в дереве доступности, поэтому скрыты клипом, а не display:none. */
+@media (max-width: 767px) {
+  .tableWrap {
+    overflow-x: visible;
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tr {
+    margin-bottom: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+
+  .table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .table td {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-3);
+    padding: 4px 0;
+    border-bottom: none;
+    font-size: 14px;
+  }
+
+  /* Телефон на телефоне — основной способ связаться, поэтому полноценная цель. */
+  .phone {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-target);
+  }
+
+  .table td:first-child {
+    padding-bottom: var(--space-2);
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: var(--color-text-muted);
+  }
+
+  .table td:last-child::before {
+    content: none;
+  }
+
+  .table td:last-child {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: var(--space-2);
+  }
+
+  .rowActions,
+  .confirm {
+    justify-content: flex-start;
+  }
+
+  .phone {
+    white-space: normal;
+  }
+
+  .note {
+    max-width: none;
+  }
+
+  .editCell {
+    padding: var(--space-2) 0;
+  }
+}
