@@ -116,8 +116,11 @@ interface MetaWebhookPayload {
         messages?: MetaTextMessage[];
         /**
          * Сообщения, отправленные самим бизнесом, — в том числе набранные
-         * вручную в приложении WhatsApp Business. Приходят, только если в
-         * настройках вебхука Meta включено поле `message_echoes`.
+         * вручную в приложении WhatsApp Business.
+         *
+         * Массив называется `message_echoes`, а поле подписки в настройках
+         * вебхука Meta — `smb_message_echoes`: имена не совпадают, и искать в
+         * списке нужно именно второе.
          */
         message_echoes?: MetaTextMessage[];
       };
@@ -256,8 +259,10 @@ export function extractTextMessages(rawPayload: unknown): IncomingWhatsAppMessag
 /**
  * Эхо исходящих сообщений клиники.
  *
- * Пустой список — обычное дело: поле `message_echoes` подписывается в настройках
- * вебхука Meta отдельно, и без подписки эта ветка просто молчит.
+ * Пустой список — обычное дело. Поле `smb_message_echoes` подписывается в
+ * настройках вебхука Meta отдельно и существует только у номеров в режиме
+ * Coexistence: у обычного номера Cloud API приложение WhatsApp Business
+ * отключено, и писать оттуда некому. Без подписки эта ветка просто молчит.
  */
 export function extractOutgoingEchoes(rawPayload: unknown): OutgoingWhatsAppEcho[] {
   if (!rawPayload || typeof rawPayload !== "object") return [];
