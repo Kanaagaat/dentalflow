@@ -9,6 +9,9 @@ import {
   assessPromptInjection,
   containsProtectedPromptMaterial,
 } from "@/lib/agent/prompt-injection";
+import { assessIncomingMessage } from "@/lib/security/guard";
+import { guardAgentOutput } from "@/lib/security/output-guard";
+import type { GuardAction } from "@/lib/security/types";
 import {
   isBookingCancellation,
   isExplicitBookingConfirmation,
@@ -190,6 +193,9 @@ async function toSafeModelMessages(messages: Message[], clinicId: string): Promi
 }
 
 const BOOKING_DRAFT_TTL_MS = 2 * 60 * 60_000;
+
+/** Сколько прошлых реплик пациента видит проверка на инъекции. */
+const GUARD_HISTORY_LIMIT = 8;
 
 function slotList(slots: AvailableSlot[]): string {
   return slots.map((slot, index) => `${index + 1}. ${slot.label}`).join("\n");
@@ -584,6 +590,7 @@ async function rememberOfferedSlots(
 async function generateModelReply(
   input: ProcessMessageInput,
   conversation: Conversation,
+  risk: GuardAction,
 ): Promise<AgentReply> {
   try {
     // Не оставляем на экране устаревшее «Новый запрос» или намерение прошлого
@@ -593,12 +600,13 @@ async function generateModelReply(
       input.conversationId,
       "Обращение пациента",
     );
-    const agent = await createDentalAgent({
+    const { agent, protectedTexts } = await createDentalAgent({
       clinicId: input.clinicId,
       conversationId: input.conversationId,
       patientName: input.patientName,
       patientPhone: input.patientPhone,
       latestMessage: input.message,
+      risk,
       // Клиника в этом диалоге ещё не отвечала — значит, пора поздороваться.
       isFirstReply: !conversation.messages.some((item) => item.role !== "patient"),
     });
@@ -608,7 +616,11 @@ async function generateModelReply(
     });
     const after = await dentalRepository.getConversation(input.clinicId, input.conversationId);
     const text = formatPatientFacingText(result.text);
-    if (!text || containsProtectedPromptMaterial(text)) {
+    // Список слов ловит только то, что названо своим именем. Совпадение с самим
+    // промптом ловит и пересказ: шесть подряд идущих слов оттуда в ответе
+    // означают утечку, как бы модель её ни назвала.
+    const outputGuard = guardAgentOutput(text, protectedTexts);
+    if (!text || !outputGuard.safe || containsProtectedPromptMaterial(text)) {
       if (after?.status !== "human_active") {
         await dentalRepository.markHandoff(
           input.clinicId,
@@ -743,10 +755,27 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
   const effectiveMode = input.runtimeMode ?? settings.mode;
   const handoffNeed = assessHandoffNeed(input.message);
   const normalizedMessage = normalizePatientMessage(input.message);
-  const originalAssessment = assessPromptInjection(input.message);
-  const promptInjection = originalAssessment.action === "block"
-    ? originalAssessment
-    : assessPromptInjection(normalizedMessage.canonical);
+  // Проверка видит не только текущую реплику: атаку можно разложить на два
+  // сообщения — в первом задать правило, во втором его позвать. История
+  // берётся без последнего элемента: это само разбираемое сообщение, оно
+  // передаётся отдельным полем.
+  const guard = await assessIncomingMessage({
+    clinicId: input.clinicId,
+    conversationId: input.conversationId,
+    message: input.message,
+    history: conversation.messages
+      .filter((message) => message.role === "patient")
+      .slice(0, -1)
+      .slice(-GUARD_HISTORY_LIMIT)
+      .map((message) => message.body),
+  });
+  // Исправление опечаток проверяется вторым проходом: нормализатор склеивает
+  // растянутое слово обратно, и в таком виде оно может оказаться атакой.
+  const normalizedAssessment = assessPromptInjection(normalizedMessage.canonical);
+  const promptInjectionBlocked =
+    guard.action === "restrict" ||
+    guard.action === "handoff" ||
+    normalizedAssessment.action === "block";
   let reply: AgentReply;
 
   if (effectiveMode === "paused") {
@@ -764,7 +793,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       handoffNeed.reason,
     );
     reply = await createSafeFallbackReply(input.clinicId, input.message);
-  } else if (promptInjection.action === "block") {
+  } else if (promptInjectionBlocked) {
     if (conversation.status !== "human_active") {
       await dentalRepository.markHandoff(
         input.clinicId,
@@ -794,7 +823,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
           resolveReplyLanguage(input.message, conversation, settings.language),
         );
       } else if (isAIModelConfigured()) {
-        reply = await generateModelReply(input, conversation);
+        reply = await generateModelReply(input, conversation, guard.action);
       } else {
         reply =
           (await tryConfirmedFallbackBooking(input)) ??

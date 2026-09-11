@@ -98,7 +98,7 @@ export function authorizeRead(context: ToolContext, tool: string): Authorization
 }
 
 /** The only tool that writes patient data. */
-export function authorizeBooking(context: ToolContext): Authorization {
+export async function authorizeBooking(context: ToolContext): Promise<Authorization> {
   const read = authorizeRead(context, "create_appointment");
   if (!read.ok) return read;
 
@@ -111,7 +111,7 @@ export function authorizeBooking(context: ToolContext): Authorization {
     );
   }
 
-  const conversation = dentalRepository.getConversation(
+  const conversation = await dentalRepository.getConversation(
     context.clinicId,
     context.conversationId,
   );
