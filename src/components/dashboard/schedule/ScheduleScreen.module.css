@@ -1,0 +1,180 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 1240px;
+}
+
+.headerActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.appointments {
+  max-width: 1240px;
+  margin-bottom: var(--space-5);
+}
+
+.status:empty {
+  display: none;
+}
+
+.dirtyHint {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.days {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: 1fr;
+}
+
+.day {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.dayLegend {
+  padding: 0 var(--space-2);
+  margin-left: calc(var(--space-2) * -1);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.timeRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.dayOff {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.breaks {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  border: none;
+  border-top: 1px solid var(--color-border);
+}
+
+.breaksTitle {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.breaksEmpty {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.breakList {
+  display: grid;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.breakRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.exceptionForm {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.exceptionSubmit {
+  display: flex;
+  align-items: end;
+}
+
+.exceptionSubmit > button {
+  width: 100%;
+}
+
+.formError {
+  padding-top: var(--space-3);
+}
+
+.exceptionList {
+  padding-top: var(--space-2);
+}
+
+.exceptionRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.exceptionRow:last-child {
+  border-bottom: none;
+}
+
+.exceptionMain {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.exceptionDate {
+  font-weight: 500;
+}
+
+.exceptionMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exceptionTime {
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exceptionReason {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+@media (min-width: 700px) {
+  .days {
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  }
+
+  .exceptionForm {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+
+  .exceptionSubmit > button {
+    width: auto;
+  }
+}
+
+@media (min-width: 1100px) {
+  .exceptionForm {
+    grid-template-columns: 160px 220px repeat(2, 120px) minmax(180px, 1fr) auto;
+  }
+}

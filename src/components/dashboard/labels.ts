@@ -1,0 +1,150 @@
+import type {
+  AgentMode,
+  AgentTone,
+  AppointmentSource,
+  AppointmentStatus,
+  ConversationStatus,
+  ExceptionType,
+  HandoffReason,
+  Language,
+  MessageDeliveryStatus,
+  MessageSender,
+  PatientSource,
+  Weekday,
+} from "@/lib/types"
+
+export type Tone = "neutral" | "accent" | "success" | "warning" | "danger"
+
+export const CONVERSATION_STATUS_LABEL: Record<ConversationStatus, string> = {
+  new: "Новое обращение",
+  agent_active: "Отвечает агент",
+  needs_human: "Ждет человека",
+  human_active: "Взят администратором",
+  resolved: "Завершен",
+  lost: "Потерян",
+}
+
+export const CONVERSATION_STATUS_TONE: Record<ConversationStatus, Tone> = {
+  new: "accent",
+  agent_active: "neutral",
+  needs_human: "warning",
+  human_active: "accent",
+  resolved: "success",
+  lost: "danger",
+}
+
+export const HANDOFF_REASON_LABEL: Record<HandoffReason, string> = {
+  patient_request: "Пациент попросил человека",
+  low_confidence: "Агент не уверен в ответе",
+  emergency: "Возможна экстренная ситуация",
+  unresolved_timeout: "Нет ответа больше 48 часов",
+  booking_conflict: "Конфликт записи",
+}
+
+export const MESSAGE_SENDER_LABEL: Record<MessageSender, string> = {
+  patient: "Пациент",
+  agent: "Агент",
+  staff: "Администратор",
+  system: "Система",
+}
+
+export const MESSAGE_DELIVERY_LABEL: Record<MessageDeliveryStatus, string> = {
+  sent: "Отправлено в WhatsApp",
+  failed: "Не доставлено",
+  draft: "Черновик, не отправлен",
+}
+
+export const MESSAGE_DELIVERY_TONE: Record<MessageDeliveryStatus, Tone> = {
+  sent: "success",
+  failed: "danger",
+  draft: "warning",
+}
+
+export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
+  confirmed: "Подтверждена",
+  pending: "Ждет подтверждения",
+  cancelled: "Отменена",
+}
+
+export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, Tone> = {
+  confirmed: "success",
+  pending: "warning",
+  cancelled: "neutral",
+}
+
+export const APPOINTMENT_SOURCE_LABEL: Record<AppointmentSource, string> = {
+  agent: "Агент",
+  manual: "Вручную",
+}
+
+export const PATIENT_SOURCE_LABEL: Record<PatientSource, string> = {
+  manual: "Добавлен вручную",
+  whatsapp: "Из WhatsApp",
+  simulator: "Из теста агента",
+}
+
+export const PATIENT_SOURCE_TONE: Record<PatientSource, Tone> = {
+  manual: "neutral",
+  whatsapp: "accent",
+  simulator: "neutral",
+}
+
+export type ReminderStatus = "pending" | "sent" | "disabled"
+
+export const REMINDER_STATUS_LABEL: Record<ReminderStatus, string> = {
+  pending: "Запланировано",
+  sent: "Отправлено",
+  disabled: "Отключено",
+}
+
+export const REMINDER_STATUS_TONE: Record<ReminderStatus, Tone> = {
+  pending: "accent",
+  sent: "success",
+  disabled: "neutral",
+}
+
+export const EXCEPTION_TYPE_LABEL: Record<ExceptionType, string> = {
+  day_off: "Выходной день",
+  time_block: "Блокировка времени",
+  extra_hours: "Дополнительные часы",
+}
+
+export const AGENT_MODE_LABEL: Record<AgentMode, string> = {
+  draft: "Черновики",
+  auto: "Автоответы",
+}
+
+export const AGENT_TONE_LABEL: Record<AgentTone, string> = {
+  friendly: "Дружелюбный",
+  neutral: "Нейтральный",
+  formal: "Официальный",
+}
+
+export const LANGUAGE_LABEL: Record<Language, string> = {
+  ru: "Русский",
+  en: "English",
+  kk: "Қазақша",
+}
+
+export const WEEKDAY_LABEL: Record<Weekday, string> = {
+  1: "Понедельник",
+  2: "Вторник",
+  3: "Среда",
+  4: "Четверг",
+  5: "Пятница",
+  6: "Суббота",
+  7: "Воскресенье",
+}
+
+export const CONVERSATION_FILTERS: ReadonlyArray<{
+  value: ConversationStatus | "all"
+  label: string
+}> = [
+  { value: "all", label: "Все" },
+  { value: "needs_human", label: "Ждут человека" },
+  { value: "new", label: "Новые" },
+  { value: "agent_active", label: "У агента" },
+  { value: "human_active", label: "У администратора" },
+  { value: "resolved", label: "Завершенные" },
+  { value: "lost", label: "Потерянные" },
+]

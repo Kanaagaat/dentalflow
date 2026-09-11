@@ -1,0 +1,309 @@
+"use client"
+
+import { useState } from "react"
+import { CalendarClock, List, Table } from "lucide-react"
+import type {
+  Appointment,
+  AvailabilityException,
+  AvailabilityRule,
+  VacationPeriod,
+} from "@/lib/types"
+import { Panel } from "../ui/Panel"
+import { Button } from "../ui/Button"
+import { StatusBadge } from "../ui/StatusBadge"
+import { EmptyBlock, ErrorBlock, LoadingRows } from "../ui/States"
+import { useAsyncData } from "../hooks/useAsyncData"
+import {
+  APPOINTMENT_SOURCE_LABEL,
+  APPOINTMENT_STATUS_LABEL,
+  APPOINTMENT_STATUS_TONE,
+  REMINDER_STATUS_LABEL,
+  REMINDER_STATUS_TONE,
+} from "../labels"
+import {
+  formatDateLabel,
+  formatDayHeading,
+  formatTime,
+  localDateKey,
+} from "../format"
+import { MonthCalendar } from "./MonthCalendar"
+import styles from "./AppointmentsPanel.module.css"
+
+type ViewMode = "table" | "list"
+
+function byStart(a: Appointment, b: Appointment): number {
+  return a.start.localeCompare(b.start)
+}
+
+function Reminder({ appointment }: { appointment: Appointment }) {
+  if (!appointment.reminderStatus) {
+    return <span className={styles.noteEmpty}>Нет данных</span>
+  }
+
+  return (
+    <StatusBadge tone={REMINDER_STATUS_TONE[appointment.reminderStatus]}>
+      {REMINDER_STATUS_LABEL[appointment.reminderStatus]}
+    </StatusBadge>
+  )
+}
+
+function groupByDay(items: Appointment[]): Array<[string, Appointment[]]> {
+  const groups = new Map<string, Appointment[]>()
+  for (const item of items) {
+    const key = localDateKey(item.start)
+    const bucket = groups.get(key)
+    if (bucket) bucket.push(item)
+    else groups.set(key, [item])
+  }
+  return [...groups.entries()]
+}
+
+export function AppointmentsPanel({
+  rules,
+  exceptions,
+  vacations,
+}: {
+  rules: AvailabilityRule[] | null
+  exceptions: AvailabilityException[]
+  vacations: VacationPeriod[]
+}) {
+  const { data, error, isLoading, reload } = useAsyncData<Appointment[]>(
+    "/api/dashboard/appointments"
+  )
+  const [view, setView] = useState<ViewMode>("table")
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+
+  const all = data ? [...data].sort(byStart) : []
+
+  const appointmentsByDate = new Map<string, number>()
+  for (const item of all) {
+    const key = localDateKey(item.start)
+    appointmentsByDate.set(key, (appointmentsByDate.get(key) ?? 0) + 1)
+  }
+
+  const exceptionsByDate = new Map<string, AvailabilityException[]>()
+  for (const item of exceptions) {
+    const bucket = exceptionsByDate.get(item.date)
+    if (bucket) bucket.push(item)
+    else exceptionsByDate.set(item.date, [item])
+  }
+
+  const appointments = selectedDate
+    ? all.filter((item) => localDateKey(item.start) === selectedDate)
+    : all
+
+  return (
+    <Panel
+      title="Записи пациентов"
+      description="Выберите день в календаре, чтобы посмотреть его записи."
+      action={
+        <div className={styles.viewToggle} role="group" aria-label="Вид записей">
+          <button
+            type="button"
+            className={view === "table" ? styles.toggleActive : styles.toggle}
+            aria-pressed={view === "table"}
+            onClick={() => setView("table")}
+          >
+            <Table size={16} aria-hidden="true" />
+            Таблица
+          </button>
+          <button
+            type="button"
+            className={view === "list" ? styles.toggleActive : styles.toggle}
+            aria-pressed={view === "list"}
+            onClick={() => setView("list")}
+          >
+            <List size={16} aria-hidden="true" />
+            Список
+          </button>
+        </div>
+      }
+    >
+      <div className={styles.layout}>
+        <div className={styles.calendarSlot}>
+          <MonthCalendar
+            appointmentsByDate={appointmentsByDate}
+            exceptionsByDate={exceptionsByDate}
+            vacations={vacations}
+            rules={rules}
+            selectedDate={selectedDate}
+            onSelect={setSelectedDate}
+          />
+        </div>
+
+        <div className={styles.records}>
+          <p className={styles.recordsTitle} aria-live="polite">
+            {selectedDate
+              ? `Записи на ${formatDateLabel(selectedDate)}: ${appointments.length}`
+              : `Все записи: ${all.length}`}
+          </p>
+
+          {error ? <ErrorBlock message={error} onRetry={reload} /> : null}
+          {isLoading && !data ? (
+            <LoadingRows rows={3} label="Загружаем записи…" />
+          ) : null}
+
+          {data && appointments.length === 0 ? (
+            <EmptyBlock
+              icon={<CalendarClock size={22} aria-hidden="true" />}
+              title={selectedDate ? "На этот день записей нет" : "Записей нет"}
+              description={
+                selectedDate
+                  ? "Выберите другой день или посмотрите все записи."
+                  : "Как только пациент подтвердит время, запись появится здесь."
+              }
+              action={
+                selectedDate ? (
+                  <Button onClick={() => setSelectedDate(null)}>
+                    Показать все дни
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
+
+          {appointments.length > 0 && view === "table" ? (
+            <AppointmentsTable appointments={appointments} />
+          ) : null}
+
+          {appointments.length > 0 && view === "list" ? (
+            <AppointmentsList appointments={appointments} />
+          ) : null}
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
+function AppointmentsTable({ appointments }: { appointments: Appointment[] }) {
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table} role="table">
+        <caption className="visually-hidden">
+          Записи пациентов: дата и время, пациент, телефон, услуга, статус,
+          источник, напоминание и заметка
+        </caption>
+        <thead role="rowgroup" className={styles.thead}>
+          <tr role="row">
+            <th role="columnheader" scope="col">
+              Дата и время
+            </th>
+            <th role="columnheader" scope="col">
+              Пациент
+            </th>
+            <th role="columnheader" scope="col">
+              Телефон
+            </th>
+            <th role="columnheader" scope="col">
+              Услуга
+            </th>
+            <th role="columnheader" scope="col">
+              Статус
+            </th>
+            <th role="columnheader" scope="col">
+              Источник
+            </th>
+            <th role="columnheader" scope="col">
+              Напоминание
+            </th>
+            <th role="columnheader" scope="col">
+              Заметка
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {appointments.map((item) => (
+            <tr role="row" key={item.id}>
+              <td role="cell" data-label="Дата и время">
+                <span className={styles.when}>
+                  {formatDayHeading(item.start)}, {formatTime(item.start)}–
+                  {formatTime(item.end)}
+                </span>
+              </td>
+              <td role="cell" data-label="Пациент">
+                {item.patientName}
+              </td>
+              <td role="cell" data-label="Телефон">
+                <span className={styles.phone}>{item.patientPhone}</span>
+              </td>
+              <td role="cell" data-label="Услуга">
+                {item.serviceName}
+              </td>
+              <td role="cell" data-label="Статус">
+                <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
+                  {APPOINTMENT_STATUS_LABEL[item.status]}
+                </StatusBadge>
+              </td>
+              <td role="cell" data-label="Источник">
+                {APPOINTMENT_SOURCE_LABEL[item.source]}
+              </td>
+              <td role="cell" data-label="Напоминание">
+                <Reminder appointment={item} />
+              </td>
+              <td role="cell" data-label="Заметка">
+                <span className={item.notes ? styles.note : styles.noteEmpty}>
+                  {item.notes ? item.notes : "Без заметки"}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function AppointmentsList({ appointments }: { appointments: Appointment[] }) {
+  return (
+    <div className={styles.list}>
+      {groupByDay(appointments).map(([key, items]) => (
+        <section className={styles.dayGroup} key={key}>
+          <h4 className={styles.dayHeading}>{formatDayHeading(items[0].start)}</h4>
+          <ul className={styles.cards}>
+            {items.map((item) => (
+              <li className={styles.card} key={item.id}>
+                <div className={styles.cardHeader}>
+                  <span className={styles.cardTime}>
+                    {formatTime(item.start)}–{formatTime(item.end)}
+                  </span>
+                  <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
+                    {APPOINTMENT_STATUS_LABEL[item.status]}
+                  </StatusBadge>
+                </div>
+
+                <p className={styles.cardName}>{item.patientName}</p>
+
+                <dl className={styles.cardFacts}>
+                  <div className={styles.cardFact}>
+                    <dt>Телефон</dt>
+                    <dd className={styles.phone}>{item.patientPhone}</dd>
+                  </div>
+                  <div className={styles.cardFact}>
+                    <dt>Услуга</dt>
+                    <dd>{item.serviceName}</dd>
+                  </div>
+                  <div className={styles.cardFact}>
+                    <dt>Источник</dt>
+                    <dd>{APPOINTMENT_SOURCE_LABEL[item.source]}</dd>
+                  </div>
+                  <div className={styles.cardFact}>
+                    <dt>Напоминание</dt>
+                    <dd>
+                      <Reminder appointment={item} />
+                    </dd>
+                  </div>
+                  <div className={styles.cardFact}>
+                    <dt>Заметка</dt>
+                    <dd className={item.notes ? undefined : styles.noteEmpty}>
+                      {item.notes ? item.notes : "Без заметки"}
+                    </dd>
+                  </div>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}

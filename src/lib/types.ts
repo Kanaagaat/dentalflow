@@ -1,0 +1,217 @@
+export type Language = "ru" | "en" | "kk"
+
+export type PriceType = "fixed" | "range"
+
+export interface ServicePrice {
+  type: PriceType
+  amount: number | null
+  minAmount: number | null
+  maxAmount: number | null
+  currency: string
+}
+
+export interface ServiceReferral {
+  specialistName: string
+  phone: string
+  message: string
+}
+
+export interface Service {
+  id: string
+  name: string
+  description: string
+  /** Внутренняя инструкция модели; пациенту дословно не показывается. */
+  agentNotes?: string
+  isActive: boolean
+  price: ServicePrice
+  durationMinutes: number
+  referral: ServiceReferral | null
+  updatedAt: string
+}
+
+export type ServiceInput = Omit<Service, "id" | "updatedAt">
+
+/** ISO-8601: 1 — понедельник, 7 — воскресенье. */
+export type Weekday = 1 | 2 | 3 | 4 | 5 | 6 | 7
+
+export interface TimeRange {
+  /** "09:00" */
+  start: string
+  /** "18:00" */
+  end: string
+}
+
+export interface AvailabilityRule {
+  weekday: Weekday
+  isWorkingDay: boolean
+  intervals: TimeRange[]
+  breaks: TimeRange[]
+}
+
+export type ExceptionType = "day_off" | "time_block" | "extra_hours"
+
+export interface AvailabilityException {
+  id: string
+  /** "2026-09-10" */
+  date: string
+  type: ExceptionType
+  /** null — исключение на весь день */
+  range: TimeRange | null
+  reason: string
+}
+
+export type AvailabilityExceptionInput = Omit<AvailabilityException, "id">
+
+export interface Schedule {
+  rules: AvailabilityRule[]
+  exceptions: AvailabilityException[]
+}
+
+export type PatientSource = "manual" | "whatsapp" | "simulator"
+
+/** Карточка клиента в админке: данные плюс сводка по записям и диалогу. */
+export interface Patient {
+  id: string
+  name: string
+  /** «+7 700 123 45 67» */
+  phone: string
+  /** Готовая ссылка «tel:+77001234567». */
+  phoneHref: string
+  /** «1988-03-14» или null */
+  birthDate: string | null
+  /** Внутренняя заметка администратора. */
+  notes: string | null
+  source: PatientSource
+  createdAt: string
+  appointmentsCount: number
+  lastVisitAt: string | null
+  nextVisitAt: string | null
+  /** Диалог в WhatsApp, если этот телефон уже писал. */
+  conversationId: string | null
+}
+
+export interface PatientInput {
+  name: string
+  phone: string
+  birthDate: string | null
+  notes: string | null
+}
+
+export type AppointmentStatus = "confirmed" | "pending" | "cancelled"
+
+export type AppointmentSource = "agent" | "manual"
+
+export interface Appointment {
+  id: string
+  patientName: string
+  patientPhone: string
+  serviceId: string
+  serviceName: string
+  start: string
+  end: string
+  status: AppointmentStatus
+  source: AppointmentSource
+  /** Внутренняя заметка администратора о записи. */
+  notes?: string | null
+  reminderStatus?: "pending" | "sent" | "disabled"
+}
+
+export interface VacationPeriod {
+  id: string
+  startDate: string
+  endDate: string
+  reason: string
+}
+
+export interface ReminderSettings {
+  enabled: boolean
+  leadHours: 1 | 2
+}
+
+export type ConversationStatus =
+  | "new"
+  | "agent_active"
+  | "needs_human"
+  | "human_active"
+  | "resolved"
+  | "lost"
+
+export type HandoffReason =
+  | "patient_request"
+  | "low_confidence"
+  | "emergency"
+  | "unresolved_timeout"
+  | "booking_conflict"
+
+export interface ConversationSummary {
+  id: string
+  patientName: string
+  patientPhone: string
+  status: ConversationStatus
+  handoffReason: HandoffReason | null
+  lastMessageAt: string
+  lastMessagePreview: string
+  /** Сколько минут диалог ждет ответа человека; null — не ждет. */
+  waitingMinutes: number | null
+}
+
+export type MessageSender = "patient" | "agent" | "staff" | "system"
+
+export type MessageDeliveryStatus = "sent" | "failed" | "draft"
+
+export interface MessageDelivery {
+  status: MessageDeliveryStatus
+  /** Причина по-русски, если сообщение не ушло пациенту. */
+  error: string | null
+}
+
+export interface Message {
+  id: string
+  sender: MessageSender
+  text: string
+  sentAt: string
+  /** Только у исходящих. Пусто — отправка не отслеживалась (симулятор, демо). */
+  delivery?: MessageDelivery | null
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: Message[]
+}
+
+/**
+ * Ответ на отправку из админки. Диалог возвращается целиком, чтобы экран не
+ * додумывал состояние, а `delivery` отвечает на единственный важный вопрос:
+ * сообщение дошло до WhatsApp или нет.
+ */
+export interface ConversationReplyResult {
+  conversation: ConversationDetail
+  delivery: MessageDelivery
+}
+
+export type AgentMode = "draft" | "auto"
+
+export type AgentTone = "friendly" | "neutral" | "formal"
+
+export interface AgentSettings {
+  mode: AgentMode
+  tone: AgentTone
+  language: Language
+  greetingText: string
+  emergencyText: string
+  updatedAt: string
+}
+
+export type AgentSettingsInput = Omit<AgentSettings, "updatedAt">
+
+export interface Overview {
+  newConversationsCount: number
+  lostConversationsCount: number
+  handoffQueueCount: number
+  upcomingAppointments: Appointment[]
+  handoffQueue: ConversationSummary[]
+  newConversations: ConversationSummary[]
+}
+
+export interface ApiError {
+  error: string
+}
