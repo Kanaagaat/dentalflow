@@ -95,7 +95,7 @@ export async function buildPatientProfile(input: {
     );
 
   // Состоявшимся считается приём, время которого прошло: тем же правилом
-  // админка помечает записи как «Сделано».
+  // админка помечает записи как «Завершена».
   const visits = mine
     .filter((item) => new Date(item.endsAt).getTime() <= now)
     .toSorted((left, right) => right.startsAt.localeCompare(left.startsAt))

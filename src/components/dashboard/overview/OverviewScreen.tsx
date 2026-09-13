@@ -183,9 +183,14 @@ export function OverviewScreen() {
                             {item.serviceName}
                           </span>
                         </span>
-                        <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
-                          {APPOINTMENT_STATUS_LABEL[item.status]}
-                        </StatusBadge>
+                        <span className={styles.statusBadges}>
+                          <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
+                            {APPOINTMENT_STATUS_LABEL[item.status]}
+                          </StatusBadge>
+                          {item.rescheduledAt ? (
+                            <StatusBadge tone="accent">Перенесена</StatusBadge>
+                          ) : null}
+                        </span>
                       </li>
                     ))}
                   </ul>

@@ -168,6 +168,8 @@ export interface Appointment {
   staffId?: string | null;
   notes?: string | null;
   reminderSentAt?: string | null;
+  /** Когда запись в последний раз переносили. null — исходное время не менялось. */
+  rescheduledAt?: string | null;
   createdAt: string;
 }
 

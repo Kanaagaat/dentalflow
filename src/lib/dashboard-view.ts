@@ -154,7 +154,7 @@ export async function loadAppointmentLookup(
 /**
  * Статус для экрана.
  *
- * «Сделано» вычисляется, а не хранится: в базе приём как был подтверждённым,
+ * «Завершена» вычисляется, а не хранится: в базе приём как был подтверждённым,
  * так и остаётся, а время окончания и так лежит в записи. Отдельного поля и
  * ночного задания, которое его проставляет, для этого не нужно — а отменённый
  * приём прошедшим временем «сделанным» не становится.
@@ -190,6 +190,7 @@ export function mapCoreAppointment(
     status: appointmentStatus(appointment, now),
     source: appointment.source === "whatsapp" ? "agent" : "manual",
     notes: appointment.notes ?? null,
+    rescheduledAt: appointment.rescheduledAt ?? null,
     reminderStatus: !lookup.remindersEnabled
       ? "disabled"
       : appointment.reminderSentAt

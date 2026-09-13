@@ -73,6 +73,45 @@ test("дополнительные часы открывают слот даже
   );
 });
 
+test("поиск вечернего времени не обрезается первыми пятью утренними слотами", async () => {
+  const initial = await listAvailableSlots(PRIMARY_CLINIC_ID, 30, 1);
+  assert.ok(initial[0]);
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Almaty",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(initial[0].startsAt));
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  const rule = (await dentalRepository.listAvailability(PRIMARY_CLINIC_ID)).find(
+    (item) => item.dayOfWeek === weekday,
+  );
+  assert.ok(rule);
+  await dentalRepository.updateAvailability(PRIMARY_CLINIC_ID, rule.id, {
+    endTime: "23:00",
+  });
+
+  const evening = await listAvailableSlots(PRIMARY_CLINIC_ID, 30, 5, date, {
+    serviceId: "service_consultation",
+    minStartMinute: 18 * 60,
+    maxStartMinute: 23 * 60 + 59,
+    dateOnly: true,
+  });
+
+  assert.ok(evening.length > 0);
+  assert.equal(
+    evening.every((slot) => {
+      const hour = Number(new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Almaty",
+        hour: "2-digit",
+        hourCycle: "h23",
+      }).format(new Date(slot.startsAt)));
+      return hour >= 18;
+    }),
+    true,
+  );
+});
+
 test("напоминание попадает в очередь за выбранные два часа и не дублируется", async () => {
   const now = new Date("2030-06-03T08:00:00.000Z");
   await dentalRepository.updateAgentSettings(PRIMARY_CLINIC_ID, {

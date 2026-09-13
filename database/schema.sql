@@ -158,12 +158,14 @@ create table if not exists appointments (
   source           text not null check (source in ('whatsapp', 'admin', 'simulator')),
   notes            text,
   reminder_sent_at timestamptz,
+  rescheduled_at   timestamptz,
   created_at       timestamptz not null default now(),
   check (starts_at < ends_at)
 );
 create index if not exists appointments_clinic_starts_idx on appointments (clinic_id, starts_at);
 
 alter table appointments add column if not exists staff_id text;
+alter table appointments add column if not exists rescheduled_at timestamptz;
 do $$
 begin
   alter table appointments add constraint appointments_staff_fk

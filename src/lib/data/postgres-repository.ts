@@ -141,6 +141,7 @@ interface AppointmentRow {
   staff_id: string | null;
   notes: string | null;
   reminder_sent_at: Date | null;
+  rescheduled_at: Date | null;
   created_at: Date;
 }
 
@@ -293,6 +294,7 @@ function toAppointment(row: AppointmentRow): Appointment {
     staffId: row.staff_id,
     notes: row.notes,
     reminderSentAt: isoOrNull(row.reminder_sent_at),
+    rescheduledAt: isoOrNull(row.rescheduled_at),
     createdAt: iso(row.created_at),
   };
 }
@@ -423,7 +425,7 @@ function toPatient(row: PatientRow): Patient {
 }
 
 const APPOINTMENT_COLUMNS = `id, clinic_id, service_id, patient_name, patient_phone,
-  starts_at, ends_at, status, source, staff_id, notes, reminder_sent_at, created_at`;
+  starts_at, ends_at, status, source, staff_id, notes, reminder_sent_at, rescheduled_at, created_at`;
 
 const STAFF_COLUMNS = `id, clinic_id, first_name, last_name, specialty, is_active,
   schedule_mode, created_at`;
@@ -868,7 +870,13 @@ export class PostgresDentalRepository implements DentalRepository {
     appointmentId: string,
     patch: Pick<
       Partial<Appointment>,
-      "notes" | "status" | "startsAt" | "endsAt" | "staffId" | "reminderSentAt"
+      | "notes"
+      | "status"
+      | "startsAt"
+      | "endsAt"
+      | "staffId"
+      | "reminderSentAt"
+      | "rescheduledAt"
     >,
   ): Promise<Appointment> {
     // Отличать «поле не передали» от «передали null» обязательно: через
@@ -880,6 +888,7 @@ export class PostgresDentalRepository implements DentalRepository {
     const setEndsAt = "endsAt" in patch && patch.endsAt !== undefined;
     const setStaffId = "staffId" in patch;
     const setReminder = "reminderSentAt" in patch;
+    const setRescheduled = "rescheduledAt" in patch;
 
     try {
       const row = await queryOne<AppointmentRow>(
@@ -889,7 +898,8 @@ export class PostgresDentalRepository implements DentalRepository {
                 starts_at        = case when $8 then $7::timestamptz else starts_at end,
                 ends_at          = case when $10 then $9::timestamptz else ends_at end,
                 staff_id         = case when $12 then $11 else staff_id end,
-                reminder_sent_at = case when $14 then $13::timestamptz else reminder_sent_at end
+                reminder_sent_at = case when $14 then $13::timestamptz else reminder_sent_at end,
+                rescheduled_at   = case when $16 then $15::timestamptz else rescheduled_at end
           where clinic_id = $1 and id = $2
           returning ${APPOINTMENT_COLUMNS}`,
         [
@@ -907,6 +917,8 @@ export class PostgresDentalRepository implements DentalRepository {
           setStaffId,
           patch.reminderSentAt ?? null,
           setReminder,
+          patch.rescheduledAt ?? null,
+          setRescheduled,
         ],
       );
       if (!row) throw new Error("Запись не найдена");

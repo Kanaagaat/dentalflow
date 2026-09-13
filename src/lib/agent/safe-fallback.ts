@@ -26,6 +26,8 @@ const BOOKING_WORDS = [
   "кабылдау",
   "бос уакыт",
   "бос орын",
+  "book",
+  "appointment",
 ];
 const UNKNOWN_DENTAL_TOPICS = [
   "протез",
@@ -58,12 +60,6 @@ const SERVICE_LIST_PATTERNS = [
   /кызметтер/u,
   /не\s+емдейсиз/u,
 ];
-const HOW_TO_BOOK_PATTERNS = [
-  /как\s+(?:мне\s+)?запис/u,
-  /калай\s+(?:кабылдауга\s+)?жазыл/u,
-  /how\s+(?:can\s+i\s+)?book/u,
-];
-
 function normalize(value: string, vocabulary: string[] = []) {
   return normalizePatientMessage(value, vocabulary).canonical;
 }
@@ -202,9 +198,7 @@ export async function createSafeFallbackReply(clinicId: string, message: string)
     // Услуга либо названа пациентом, либо это осмотр. Третьего варианта нет:
     // подставлять первую услугу каталога — значит предлагать человеку с болью
     // брекеты только потому, что они стоят в списке первыми.
-    const asksHowToBook = HOW_TO_BOOK_PATTERNS.some((pattern) => pattern.test(normalized));
-    const bookingService =
-      service ?? (asksHowToBook ? undefined : findConsultationService(active));
+    const bookingService = service ?? (painComplaint ? findConsultationService(active) : undefined);
     if (!bookingService) {
       return {
         text: kazakh

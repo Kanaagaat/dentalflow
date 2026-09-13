@@ -126,7 +126,10 @@ function normalize(value: string): string {
   ];
   // Номер варианта могут прислать значком, скопировав его из списка: «1️⃣».
   const plainDigits = value.replace(/🔟/gu, "10").replace(/(\d)️?⃣/gu, "$1");
-  return normalizePatientMessage(plainDigits, vocabulary).canonical
+  // В WhatsApp точку с запятой часто ставят вместо двоеточия: «19;00».
+  // Важно заменить её до общей чистки пунктуации, иначе «19;00» станет «19 00».
+  const plainTimes = plainDigits.replace(/(?<=\d)[;.](?=\d{2}(?:\D|$))/gu, ":");
+  return normalizePatientMessage(plainTimes, vocabulary).canonical
     .replace(/[,;]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
@@ -183,6 +186,13 @@ function extractTime(
   if (withMinutes) {
     return `${String(Number(withMinutes[1])).padStart(2, "0")}:${withMinutes[2]}`;
   }
+  // Короткая запись «900»/«1900» — обычное время в мессенджере, а не
+  // номер варианта: в списке всего пять пунктов, поэтому три-четыре цифры
+  // можно безопасно трактовать как часы и минуты.
+  const compact = value.match(/(?:^|\s)([01]?\d|2[0-3])([0-5]\d)(?=\s|$)/u);
+  if (compact) {
+    return `${String(Number(compact[1])).padStart(2, "0")}:${compact[2]}`;
+  }
   const afterPreposition = value.match(
     /(?:^|\s)(?:в|к|сагат)\s*([01]?\d|2[0-3])(?:\s*(?:ч|час|часа|часов))?(?:-?(?:де|да|те|та|ге|ке))?(?=\s|$)/u,
   );
@@ -202,6 +212,59 @@ function extractTime(
       .filter((hour) => hour >= 0 && hour <= 23);
     const hour = standaloneHours.at(-1);
     if (hour !== undefined) return `${String(hour).padStart(2, "0")}:00`;
+  }
+  return null;
+}
+
+export interface SlotTimePreference {
+  /** Минуты от 00:00, включительно. */
+  minStartMinute: number;
+  /** Минуты от 00:00, включительно. */
+  maxStartMinute: number;
+  /** Естественная фраза для ответа пациенту. */
+  label: string;
+}
+
+/**
+ * Временное пожелание, которым нужно ограничить новый поиск слотов.
+ *
+ * Это отдельно от `selectOfferedSlot`: та функция ищет только среди уже
+ * показанных пяти вариантов, а эта говорит, какую часть расписания надо
+ * запросить заново.
+ */
+export function parseSlotTimePreference(message: string): SlotTimePreference | null {
+  const value = normalize(message);
+  const time = extractTime(value, wordTokens(value), false);
+  if (time) {
+    const [hour, minute] = time.split(":").map(Number);
+    const exact = hour * 60 + minute;
+    return { minStartMinute: exact, maxStartMinute: exact, label: `в ${time}` };
+  }
+
+  if (/(?:^|\s)(?:утром|на\s+утро|до\s+обеда|танертен)(?=\s|$)/u.test(value)) {
+    return {
+      minStartMinute: 0,
+      maxStartMinute: 11 * 60 + 59,
+      label: "утром",
+    };
+  }
+  if (
+    /(?:^|\s)(?:после\s+обеда|днем|на\s+день|тустен\s+кейин)(?=\s|$)/u.test(value)
+  ) {
+    return {
+      minStartMinute: 12 * 60,
+      maxStartMinute: 17 * 60 + 59,
+      label: "после обеда",
+    };
+  }
+  if (
+    /(?:^|\s)(?:под\s+вечер|вечером|на\s+вечер|после\s+18|кешке)(?=\s|$)/u.test(value)
+  ) {
+    return {
+      minStartMinute: 18 * 60,
+      maxStartMinute: 23 * 60 + 59,
+      label: "вечером",
+    };
   }
   return null;
 }

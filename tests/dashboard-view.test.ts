@@ -93,7 +93,7 @@ async function appointmentAt(startsAt: string, endsAt: string, phone: string) {
   });
 }
 
-test("приём, время которого прошло, показывается как «Сделано»", async () => {
+test("прошедший приём показывается завершённым, а перенос не теряется", async () => {
   const past = await appointmentAt(
     new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
     new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
@@ -109,7 +109,13 @@ test("приём, время которого прошло, показывает
   assert.equal(appointments.find((item) => item.id === past.id)?.status, "completed");
   assert.equal(appointments.find((item) => item.id === future.id)?.status, "confirmed");
 
-  // «Сделано» — это состоявшийся приём. Отменённый прошедшим временем таким не становится.
+  await dentalRepository.updateAppointment(PRIMARY_CLINIC_ID, future.id, {
+    rescheduledAt: new Date().toISOString(),
+  });
+  const afterMove = await listDashboardAppointments(PRIMARY_CLINIC_ID);
+  assert.ok(afterMove.find((item) => item.id === future.id)?.rescheduledAt);
+
+  // «Завершена» — это состоявшийся приём. Отменённый прошедшим временем таким не становится.
   await dentalRepository.updateAppointment(PRIMARY_CLINIC_ID, past.id, {
     status: "cancelled",
   });

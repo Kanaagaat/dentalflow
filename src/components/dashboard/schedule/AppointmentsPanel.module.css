@@ -93,6 +93,12 @@
   white-space: nowrap;
 }
 
+.statusBadges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .note {
   color: var(--color-text);
 }

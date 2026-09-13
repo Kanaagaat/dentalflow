@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { findSlotProposedInText, selectOfferedSlot } from "@/lib/agent/booking-dialog";
-import { processPatientMessage } from "@/lib/agent/process-message";
+import {
+  findSlotProposedInText,
+  parseSlotTimePreference,
+  selectOfferedSlot,
+} from "@/lib/agent/booking-dialog";
+import { processPatientMessage, recentHistory } from "@/lib/agent/process-message";
 import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { dentalRepository } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
-import type { AvailableSlot } from "@/lib/domain-types";
+import type { AvailableSlot, Message } from "@/lib/domain-types";
 import { installDemoClinic } from "./fixtures";
 
 const FIXED_SLOTS: AvailableSlot[] = [
@@ -81,6 +85,37 @@ test("непредложенное время не превращается в �
   assert.equal(result.kind, "not_found");
 });
 
+test("время с точкой с запятой и без разделителя распознаётся одинаково", () => {
+  const eveningSlot: AvailableSlot = {
+    startsAt: "2026-09-05T14:00:00.000Z",
+    endsAt: "2026-09-05T14:30:00.000Z",
+    label: "сб, 5 сент., 19:00",
+  };
+
+  for (const message of ["19:00", "19;00", "19.00", "1900"]) {
+    const result = selectOfferedSlot(message, [eveningSlot], "Asia/Almaty");
+    assert.equal(result.kind, "matched", message);
+  }
+});
+
+test("пожелания по части дня превращаются в границы поиска", () => {
+  assert.deepEqual(parseSlotTimePreference("Тот же день, но под вечер"), {
+    minStartMinute: 18 * 60,
+    maxStartMinute: 23 * 60 + 59,
+    label: "вечером",
+  });
+  assert.deepEqual(parseSlotTimePreference("Утром"), {
+    minStartMinute: 0,
+    maxStartMinute: 11 * 60 + 59,
+    label: "утром",
+  });
+  assert.deepEqual(parseSlotTimePreference("19;00 ?"), {
+    minStartMinute: 19 * 60,
+    maxStartMinute: 19 * 60,
+    label: "в 19:00",
+  });
+});
+
 test("безопасный режим показывает цены по запросу во множественном числе", async () => {
   const reply = await createSafeFallbackReply(PRIMARY_CLINIC_ID, "хочу узнать цены на услуги");
   assert.match(reply.text, /Актуальные цены/);
@@ -95,6 +130,21 @@ test("запрос записи без услуги просит выбрать 
   assert.equal(reply.handoff, false);
   assert.match(reply.text, /напишите нужную услугу/i);
   assert.match(reply.text, /Первичная консультация/);
+});
+
+test("основной обработчик не позволяет модели угадать услугу записи", async () => {
+  process.env.AI_GATEWAY_API_KEY = "test-key";
+  const reply = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId: "test_generic_booking",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться",
+  });
+
+  assert.equal(reply.intent, "Выбор услуги для записи");
+  assert.equal(reply.slots, undefined);
+  assert.match(reply.text, /напишите нужную услугу/i);
 });
 
 test("цена отсутствующей чистки не превращается в общий прайс", async () => {
@@ -116,7 +166,7 @@ test("короткий выбор слота требует подтвержде
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
-    message: "Можно записаться?",
+    message: "Можно записаться на консультацию?",
   });
   const slot = offer.slots?.[0];
   assert.ok(slot);
@@ -158,6 +208,112 @@ test("короткий выбор слота требует подтвержде
     (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, conversationId))?.bookingDraft,
     null,
   );
+});
+
+test("уточнение «под вечер» ищет заново в тот же день", async () => {
+  const conversationId = "test_evening_preference";
+  const offer = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться на консультацию",
+  });
+  assert.ok(offer.slots?.[0]);
+
+  const firstDate = new Date(offer.slots[0].startsAt);
+  const dateKey = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Almaty",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(firstDate);
+  const weekday = new Date(`${dateKey}T12:00:00Z`).getUTCDay();
+  const rule = (await dentalRepository.listAvailability(PRIMARY_CLINIC_ID)).find(
+    (item) => item.dayOfWeek === weekday,
+  );
+  assert.ok(rule);
+  await dentalRepository.updateAvailability(PRIMARY_CLINIC_ID, rule.id, {
+    endTime: "23:00",
+  });
+
+  const evening = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Тот же день, но под вечер",
+  });
+
+  assert.ok(evening.slots?.length);
+  assert.match(evening.text, /вечером/i);
+  assert.equal(
+    evening.slots.every((slot) => Number(new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Almaty",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(new Date(slot.startsAt))) >= 18),
+    true,
+  );
+});
+
+test("просроченный черновик не предлагает старую услугу после приветствия", async () => {
+  const conversationId = "test_expired_booking_draft";
+  await dentalRepository.ensureConversation(
+    PRIMARY_CLINIC_ID,
+    conversationId,
+    "Пациент",
+    "+70000000000",
+  );
+  await dentalRepository.setBookingDraft(PRIMARY_CLINIC_ID, conversationId, {
+    serviceId: "service_therapy",
+    offeredSlots: FIXED_SLOTS,
+    selectedStartsAt: null,
+    rescheduleAppointmentId: null,
+  });
+  const stored = globalThis.dentalFlowStore?.conversations.find(
+    (item) => item.id === conversationId,
+  );
+  assert.ok(stored?.bookingDraft);
+  stored.bookingDraft.updatedAt = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+
+  const reply = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Привет",
+  });
+
+  assert.doesNotMatch(reply.text, /кариес|чистк/i);
+  assert.equal(
+    (await dentalRepository.getConversation(PRIMARY_CLINIC_ID, conversationId))?.bookingDraft,
+    null,
+  );
+});
+
+test("история модели начинается заново после длительной паузы", () => {
+  const now = Date.now();
+  const messages: Message[] = [
+    {
+      id: "old",
+      clinicId: PRIMARY_CLINIC_ID,
+      conversationId: "history_gap",
+      role: "patient",
+      body: "Хочу чистку зубов",
+      createdAt: new Date(now - 9 * 60 * 60_000).toISOString(),
+    },
+    {
+      id: "current",
+      clinicId: PRIMARY_CLINIC_ID,
+      conversationId: "history_gap",
+      role: "patient",
+      body: "Привет",
+      createdAt: new Date(now).toISOString(),
+    },
+  ];
+
+  assert.deepEqual(recentHistory(messages).map((item) => item.id), ["current"]);
 });
 
 test("смена темы сбрасывает выбранный слот перед поздним «да»", async () => {

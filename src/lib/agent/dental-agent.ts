@@ -233,15 +233,27 @@ export async function createDentalAgent(context: AgentContext) {
         },
       }),
       list_available_slots: tool({
-        description: "Показать только реально свободные интервалы из расписания клиники. У каждого слота в поле staff указан врач, который принимает. staffId в запросе — если пациент выбрал врача.",
+        description: "Показать только реально свободные интервалы. Если пациент назвал день, точное время или часть дня, обязательно передать onDate, preferredTime или timeOfDay. Пять возвращённых слотов — это пять ближайших, а не всё расписание.",
         inputSchema: z.object({
           serviceId: z.string(),
           fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          /** Искать только в эту дату, не переходя к следующим дням. */
+          onDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          preferredTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
+          timeOfDay: z.enum(["morning", "afternoon", "evening"]).optional(),
           staffId: z.string().max(200).optional(),
           /** Идентификатор из find_my_appointments, если это перенос. */
           rescheduleAppointmentId: z.string().max(200).optional(),
         }),
-        execute: async ({ serviceId, fromDate, staffId, rescheduleAppointmentId }) => {
+        execute: async ({
+          serviceId,
+          fromDate,
+          onDate,
+          preferredTime,
+          timeOfDay,
+          staffId,
+          rescheduleAppointmentId,
+        }) => {
           const service = (await dentalRepository.listServices(context.clinicId))
             .find((item) => item.id === serviceId && item.isActive);
           if (!service) return { ok: false, reason: "Услуга недоступна" };
@@ -253,13 +265,30 @@ export async function createDentalAgent(context: AgentContext) {
             return { ok: false, reason: "Такой врач сейчас не принимает" };
           }
           const usesKazakh = isKazakhMessage(context.latestMessage);
+          const exactMinute = preferredTime
+            ? preferredTime.split(":").map(Number).reduce((hour, minute) => hour * 60 + minute)
+            : null;
+          const timeBounds = exactMinute !== null
+            ? { minStartMinute: exactMinute, maxStartMinute: exactMinute }
+            : timeOfDay === "morning"
+              ? { minStartMinute: 0, maxStartMinute: 11 * 60 + 59 }
+              : timeOfDay === "afternoon"
+                ? { minStartMinute: 12 * 60, maxStartMinute: 17 * 60 + 59 }
+                : timeOfDay === "evening"
+                  ? { minStartMinute: 18 * 60, maxStartMinute: 23 * 60 + 59 }
+                  : {};
           const slots = (await listAvailableSlots(
             context.clinicId,
             // Длительность приёма у врача может отличаться от каталожной.
             serviceForStaff(service, chosen, clinic.pricingMode).durationMinutes,
             5,
-            fromDate,
-            { serviceId: service.id, staffId: staffId ?? null },
+            onDate ?? fromDate,
+            {
+              serviceId: service.id,
+              staffId: staffId ?? null,
+              ...timeBounds,
+              dateOnly: Boolean(onDate),
+            },
           )).map((slot) => ({
             ...slot,
             label: slotLabelWithStaff(
