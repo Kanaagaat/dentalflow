@@ -49,6 +49,19 @@ function Reminder({ appointment }: { appointment: Appointment }) {
   )
 }
 
+function AppointmentStatus({ appointment }: { appointment: Appointment }) {
+  return (
+    <span className={styles.statusBadges}>
+      <StatusBadge tone={APPOINTMENT_STATUS_TONE[appointment.status]}>
+        {APPOINTMENT_STATUS_LABEL[appointment.status]}
+      </StatusBadge>
+      {appointment.rescheduledAt ? (
+        <StatusBadge tone="accent">Перенесена</StatusBadge>
+      ) : null}
+    </span>
+  )
+}
+
 function AppointmentNote({
   appointment,
   onSaved,
@@ -367,9 +380,7 @@ function AppointmentsTable({
                 ) : null}
               </td>
               <td role="cell" data-label="Статус">
-                <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
-                  {APPOINTMENT_STATUS_LABEL[item.status]}
-                </StatusBadge>
+                <AppointmentStatus appointment={item} />
               </td>
               <td role="cell" data-label="Источник">
                 {APPOINTMENT_SOURCE_LABEL[item.source]}
@@ -407,9 +418,7 @@ function AppointmentsList({
                   <span className={styles.cardTime}>
                     {formatTime(item.start)}–{formatTime(item.end)}
                   </span>
-                  <StatusBadge tone={APPOINTMENT_STATUS_TONE[item.status]}>
-                    {APPOINTMENT_STATUS_LABEL[item.status]}
-                  </StatusBadge>
+                  <AppointmentStatus appointment={item} />
                 </div>
 
                 <p className={styles.cardName}>{item.patientName}</p>

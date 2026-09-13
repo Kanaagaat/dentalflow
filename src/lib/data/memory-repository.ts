@@ -277,7 +277,13 @@ export class MemoryDentalRepository implements DentalRepository {
     appointmentId: string,
     patch: Pick<
       Partial<Appointment>,
-      "notes" | "status" | "startsAt" | "endsAt" | "staffId" | "reminderSentAt"
+      | "notes"
+      | "status"
+      | "startsAt"
+      | "endsAt"
+      | "staffId"
+      | "reminderSentAt"
+      | "rescheduledAt"
     >,
   ): Promise<Appointment> {
     const appointment = state().appointments.find(
@@ -341,6 +347,7 @@ export class MemoryDentalRepository implements DentalRepository {
       staffId,
       status: "confirmed",
       reminderSentAt: input.reminderSentAt ?? null,
+      rescheduledAt: null,
       createdAt: new Date().toISOString(),
     };
     state().appointments.push(appointment);

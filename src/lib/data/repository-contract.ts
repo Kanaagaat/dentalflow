@@ -16,7 +16,7 @@ import type {
 
 export type NewAppointment = Omit<
   Appointment,
-  "id" | "clinicId" | "createdAt" | "status"
+  "id" | "clinicId" | "createdAt" | "status" | "rescheduledAt"
 >;
 
 export interface NewPatient {
@@ -125,7 +125,13 @@ export interface DentalRepository {
     appointmentId: string,
     patch: Pick<
       Partial<Appointment>,
-      "notes" | "status" | "startsAt" | "endsAt" | "staffId" | "reminderSentAt"
+      | "notes"
+      | "status"
+      | "startsAt"
+      | "endsAt"
+      | "staffId"
+      | "reminderSentAt"
+      | "rescheduledAt"
     >,
   ): Promise<Appointment>;
   markReminderSent(

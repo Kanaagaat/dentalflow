@@ -89,15 +89,25 @@ test("«сенбі 12-де» и «сенби 12-де» выбирают пред
   assert.equal(isBookingCancellation("жок, баска уакыт"), true);
 });
 
-test("казахский диалог записи проходит выбор и отдельное подтверждение", async () => {
+test("казахский диалог сначала уточняет услугу, затем проходит выбор и подтверждение", async () => {
   const conversationId = "test_kazakh_booking";
   const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
-  const offer = await processPatientMessage({
+  const serviceQuestion = await processPatientMessage({
     clinicId: PRIMARY_CLINIC_ID,
     conversationId,
     patientName: "Пациент",
     patientPhone: "+70000000000",
     message: "кабылдауга жазылгым келеди",
+  });
+  assert.equal(serviceQuestion.slots, undefined);
+  assert.match(serviceQuestion.text, /қажетті қызметті/i);
+
+  const offer = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "алғашқы кеңеске жазылғым келеді",
   });
   assert.ok(offer.slots?.[0]);
   assert.match(offer.text, /Мына бос уақыттарды/);

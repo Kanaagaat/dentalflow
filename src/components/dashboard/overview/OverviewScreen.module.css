@@ -136,6 +136,13 @@
   flex: none;
 }
 
+.statusBadges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .chevron {
   color: var(--color-text-subtle);
   flex: none;

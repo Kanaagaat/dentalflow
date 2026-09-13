@@ -89,6 +89,12 @@ function overlaps(start: Date, end: Date, existingStart: string, existingEnd: st
 export interface SlotSearchOptions {
   serviceId?: string | null;
   staffId?: string | null;
+  /** Раньше этой минуты от 00:00 слот не подходит. */
+  minStartMinute?: number | null;
+  /** Позже этой минуты от 00:00 слот не подходит. */
+  maxStartMinute?: number | null;
+  /** Не переходить к следующим дням, если пациент сказал «в этот день». */
+  dateOnly?: boolean;
 }
 
 export async function listAvailableSlots(
@@ -134,7 +140,8 @@ export async function listAvailableSlots(
   const cursor = fromDate ? zonedDate(fromDate, "00:00", clinic.timezone) : now;
 
   // Look far enough past a typical two-week vacation to still offer useful dates.
-  for (let dayOffset = 0; dayOffset < 60 && slots.length < limit; dayOffset += 1) {
+  const searchDays = options.dateOnly ? 1 : 60;
+  for (let dayOffset = 0; dayOffset < searchDays && slots.length < limit; dayOffset += 1) {
     const day = new Date(cursor);
     day.setUTCDate(day.getUTCDate() + dayOffset);
     const key = dateKey(day, clinic.timezone);
@@ -186,6 +193,12 @@ export async function listAvailableSlots(
       for (const period of periods) {
         for (let value = period.start; value + durationMinutes <= period.end; value += slotStep) {
           const slotEnd = value + durationMinutes;
+          if (options.minStartMinute !== undefined && options.minStartMinute !== null) {
+            if (value < options.minStartMinute) continue;
+          }
+          if (options.maxStartMinute !== undefined && options.maxStartMinute !== null) {
+            if (value > options.maxStartMinute) continue;
+          }
           if (
             period.respectsBreak &&
             breakStart !== null &&

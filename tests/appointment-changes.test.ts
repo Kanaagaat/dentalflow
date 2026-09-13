@@ -118,6 +118,7 @@ test("перенос оставляет ту же запись и освобож
   assert.equal(mine[0].id, appointment.id);
   assert.equal(mine[0].startsAt, target.startsAt);
   assert.equal(mine[0].status, "confirmed");
+  assert.ok(mine[0].rescheduledAt, "перенос должен остать в истории записи");
 });
 
 test("перенос на занятое время отклоняется с причиной", async () => {

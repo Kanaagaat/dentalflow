@@ -14,20 +14,23 @@ import { guardAgentOutput } from "@/lib/security/output-guard";
 import type { GuardAction } from "@/lib/security/types";
 import {
   findSlotProposedInText,
+  isAppointmentCancelIntent,
+  isAppointmentRescheduleIntent,
   isBookingCancellation,
   isExplicitBookingConfirmation,
+  parseSlotTimePreference,
   selectOfferedSlot,
 } from "@/lib/agent/booking-dialog";
 import { reschedulePatientAppointment } from "@/lib/booking/appointment-changes";
 import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import { usableName } from "@/lib/agent/patient-context";
-import { findConsultationService } from "@/lib/agent/service-match";
+import { findConsultationService, matchServiceByText } from "@/lib/agent/service-match";
 import { formatPatientFacingText } from "@/lib/agent/response-text";
 import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { assessHandoffNeed } from "@/lib/agent/triage";
 import { detailLine, emojiPrefix, emojiSuffix, optionList } from "@/lib/agent/emoji";
-import { listAvailableSlots } from "@/lib/booking/slots";
+import { listAvailableSlots, type SlotSearchOptions } from "@/lib/booking/slots";
 import { slotLabelWithStaff } from "@/lib/staff/roster";
 import { dentalRepository } from "@/lib/data/repository";
 import type {
@@ -151,15 +154,26 @@ function createDomainGuardReply(
  */
 const HISTORY_MESSAGE_LIMIT = 24;
 const HISTORY_CHARACTER_BUDGET = 8_000;
+const HISTORY_SESSION_GAP_MS = 8 * 60 * 60_000;
 
-function recentHistory(messages: Message[]): Message[] {
+export function recentHistory(messages: Message[]): Message[] {
   const selected: Message[] = [];
   let budget = HISTORY_CHARACTER_BUDGET;
+  let newerMessageAt: number | null = null;
   for (const message of messages.slice(-HISTORY_MESSAGE_LIMIT).toReversed()) {
+    const messageAt = Date.parse(message.createdAt);
+    if (
+      newerMessageAt !== null &&
+      Number.isFinite(messageAt) &&
+      newerMessageAt - messageAt > HISTORY_SESSION_GAP_MS
+    ) {
+      break;
+    }
     budget -= message.body.length;
     // Последнее сообщение остаётся всегда: это то, на что агент отвечает.
     if (budget < 0 && selected.length > 0) break;
     selected.push(message);
+    if (Number.isFinite(messageAt)) newerMessageAt = messageAt;
   }
   return selected.toReversed();
 }
@@ -198,6 +212,16 @@ const BOOKING_DRAFT_TTL_MS = 2 * 60 * 60_000;
 
 /** Сколько прошлых реплик пациента видит проверка на инъекции. */
 const GUARD_HISTORY_LIMIT = 8;
+
+async function isGenericBookingRequest(clinicId: string, message: string): Promise<boolean> {
+  if (isAppointmentCancelIntent(message) || isAppointmentRescheduleIntent(message)) return false;
+  const normalized = normalizePatientMessage(message).canonical;
+  if (!/(?:запис\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized)) {
+    return false;
+  }
+  const services = await dentalRepository.listServices(clinicId);
+  return !matchServiceByText(message, services);
+}
 
 function slotList(slots: AvailableSlot[], tone: AgentSettings["tone"]): string {
   return optionList(tone, slots.map((slot) => slot.label));
@@ -257,15 +281,25 @@ async function refreshedSlotsReply(
   kazakh: boolean,
   /** Перенос не должен превращаться в новую запись из-за обновления слотов. */
   rescheduleAppointmentId: string | null = null,
+  search: {
+    fromDate?: string;
+    options?: SlotSearchOptions;
+    emptyText?: string;
+    handoffWhenEmpty?: boolean;
+  } = {},
 ): Promise<AgentReply> {
   const [clinic, staff] = await Promise.all([
     dentalRepository.getClinic(input.clinicId),
     dentalRepository.listStaff(input.clinicId),
   ]);
   const providers = staff.filter((item) => item.isActive).length;
-  const slots = (await listAvailableSlots(input.clinicId, service.durationMinutes, 5, undefined, {
-    serviceId: service.id,
-  })).map((slot) => ({
+  const slots = (await listAvailableSlots(
+    input.clinicId,
+    service.durationMinutes,
+    5,
+    search.fromDate,
+    { ...search.options, serviceId: service.id },
+  )).map((slot) => ({
     ...slot,
     label: slotLabelWithStaff(
       formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
@@ -273,24 +307,27 @@ async function refreshedSlotsReply(
       providers,
     ),
   }));
-  await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
-    serviceId: service.id,
-    offeredSlots: slots,
-    selectedStartsAt: null,
-    rescheduleAppointmentId,
-  });
+  if (slots.length > 0) {
+    await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+      serviceId: service.id,
+      offeredSlots: slots,
+      selectedStartsAt: null,
+      rescheduleAppointmentId,
+    });
+  }
   const { tone } = await dentalRepository.getAgentSettings(input.clinicId);
+  const handoff = slots.length === 0 && (search.handoffWhenEmpty ?? true);
   return {
     text: slots.length
       ? `${emojiPrefix(tone, "slots")}${text}\n${slotList(slots, tone)}\n\n${
           kazakh ? "Сәйкес нұсқаның нөмірін жазыңыз." : "Напишите номер подходящего варианта."
         }`
-      : kazakh
+      : search.emptyText ?? (kazakh
         ? "Бос уақыт табылмады. Сұрауды әкімшіге жіберемін."
-        : "Свободных интервалов не найдено. Передаю запрос администратору.",
+        : "Свободных интервалов не найдено. Передаю запрос администратору."),
     mode: "safe_fallback",
     intent: `Запись: ${service.name}`,
-    handoff: slots.length === 0,
+    handoff,
     slots,
   };
 }
@@ -467,16 +504,19 @@ async function handleBookingDraft(
 
   const rescheduleAppointmentId = draft.rescheduleAppointmentId ?? null;
 
-  if (expired && isRelevant) {
-    return await refreshedSlotsReply(
-      input,
-      service,
-      kazakh
-        ? "Алдыңғы нұсқалар ескірді. Қазіргі бос уақыттар:"
-        : "Предыдущие варианты уже устарели. Вот актуальное свободное время:",
-      kazakh,
-      rescheduleAppointmentId,
-    );
+  if (expired) {
+    // Просроченный черновик нельзя оставлять «на потом»: иначе обычное
+    // приветствие спустя день оживляет старую услугу и старый перенос.
+    await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
+    if (!isRelevant) return null;
+    return {
+      text: kazakh
+        ? "Алдыңғы уақыт таңдауы ескірді. Жаңа жазба үшін қажетті қызметті жазыңыз."
+        : "Предыдущий выбор времени устарел. Для новой записи напишите, какая услуга нужна.",
+      mode: "safe_fallback",
+      intent: "Выбор услуги для записи",
+      handoff: false,
+    };
   }
 
   if (cancels) {
@@ -544,6 +584,36 @@ async function handleBookingDraft(
       intent: `Подтверждение записи: ${service.name}`,
       handoff: false,
     };
+  }
+
+  // Первые пять вариантов — не всё расписание. Если пациент уточнил «вечером»
+  // или назвал 19:00, повторяем поиск по выбранному дню с нужным фильтром.
+  const timePreference = parseSlotTimePreference(input.message);
+  if (timePreference) {
+    const selectedDate = draft.offeredSlots[0]
+      ? dateKeyInTimeZone(draft.offeredSlots[0].startsAt, clinic.timezone)
+      : undefined;
+    return await refreshedSlotsReply(
+      input,
+      service,
+      kazakh
+        ? `${timePreference.label} бос уақыт:`
+        : `Свободное время ${timePreference.label}:`,
+      kazakh,
+      rescheduleAppointmentId,
+      {
+        fromDate: selectedDate,
+        options: {
+          minStartMinute: timePreference.minStartMinute,
+          maxStartMinute: timePreference.maxStartMinute,
+          dateOnly: Boolean(selectedDate),
+        },
+        emptyText: kazakh
+          ? `Таңдалған күні ${timePreference.label} бос уақыт жоқ. Басқа күнді қарайық па?`
+          : `На выбранный день ${timePreference.label} свободного времени нет. Посмотреть другой день?`,
+        handoffWhenEmpty: false,
+      },
+    );
   }
 
   if (confirms && draft.selectedStartsAt) {
@@ -715,7 +785,11 @@ async function generateModelReply(
         handoff: true,
       };
     }
-    const offeredSlots = after?.bookingDraft?.selectedStartsAt
+    const draftChangedThisTurn = Boolean(
+      after?.bookingDraft &&
+      after.bookingDraft.updatedAt !== conversation.bookingDraft?.updatedAt
+    );
+    const offeredSlots = !draftChangedThisTurn || after?.bookingDraft?.selectedStartsAt
       ? undefined
       : after?.bookingDraft?.offeredSlots;
     return {
@@ -902,6 +976,10 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
           scope,
           resolveReplyLanguage(input.message, conversation, settings.language),
         );
+      } else if (await isGenericBookingRequest(input.clinicId, input.message)) {
+        // Не позволяем модели угадывать услугу из старой переписки или позиции
+        // в каталоге. Сначала пациент сам выбирает, на что записывается.
+        reply = await createSafeFallbackReply(input.clinicId, input.message);
       } else if (isAIModelConfigured()) {
         reply = await generateModelReply(input, conversation, guard.action);
       } else {

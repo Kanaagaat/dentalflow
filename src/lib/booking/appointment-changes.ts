@@ -240,6 +240,7 @@ export async function reschedulePatientAppointment(input: {
         // оно должно уйти заново, иначе пациент получит либо старое время,
         // либо ничего.
         reminderSentAt: null,
+        rescheduledAt: now.toISOString(),
       },
     );
     return {
