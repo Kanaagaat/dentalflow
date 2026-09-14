@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { birthDateProblem, latestBirthDateKey } from "@/lib/data/birth-date"
 
 const timeRangeSchema = z.object({
   start: z.string().regex(/^\d{2}:\d{2}$/),
@@ -144,16 +145,27 @@ export const appointmentInputSchema = z.object({
   notes: z.string().trim().max(2000).optional(),
 })
 
+/**
+ * Дата рождения: существующий день не позже сегодняшнего. Причина отказа идёт
+ * в текст ошибки — «Проверьте данные пациента» не говорит, что именно не так.
+ */
+const birthDateSchema = z.string().superRefine((value, context) => {
+  const problem = birthDateProblem(value, latestBirthDateKey())
+  if (problem) context.addIssue({ code: "custom", message: `${problem}.` })
+})
+
 export const patientInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
   phone: z.string().trim().min(5).max(32),
-  birthDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable()
-    .optional(),
+  birthDate: birthDateSchema.nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
 })
+
+/** Текст ошибки проверки карточки: про дату рождения — конкретный, иначе общий. */
+export function patientInputError(error: z.ZodError, fallback: string): string {
+  const birthDate = error.issues.find((issue) => issue.path[0] === "birthDate")
+  return birthDate?.code === "custom" ? birthDate.message : fallback
+}
 
 /** Правка карточки: любое подмножество полей, но хотя бы одно. */
 export const patientPatchSchema = patientInputSchema

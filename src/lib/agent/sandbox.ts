@@ -1,5 +1,6 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID, SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
+import type { Appointment } from "@/lib/domain-types";
 
 /**
  * Песочница для страницы «Проверка агента».
@@ -93,6 +94,41 @@ export async function prepareAgentSandbox(
     staff: staff.filter((item) => item.isActive).length,
     clinicName: clinic.name,
   };
+}
+
+/**
+ * Записи, которые занимают время при подборе слотов.
+ *
+ * Для рабочей клиники — просто её записи. Для песочницы — ещё и подтверждённые
+ * приёмы рабочей клиники: иначе проверка предлагала бы время, уже занятое в
+ * настоящем календаре, и владелец не мог бы по ней понять, как агент обходит
+ * занятость. Настоящие записи не копируются в песочницу, а читаются при каждом
+ * подборе — приём, добавленный в календарь посреди проверки, учитывается сразу.
+ *
+ * Имя и телефон пациента наружу не отдаются: для занятости нужно только время
+ * и врач, а данные настоящих пациентов агенту песочницы ни к чему.
+ */
+export async function listBusyAppointments(clinicId: string): Promise<Appointment[]> {
+  if (clinicId !== SANDBOX_CLINIC_ID) {
+    return dentalRepository.listAppointments(clinicId);
+  }
+  const [own, real] = await Promise.all([
+    dentalRepository.listAppointments(SANDBOX_CLINIC_ID),
+    dentalRepository.listAppointments(PRIMARY_CLINIC_ID),
+  ]);
+  const occupied = real
+    .filter((item) => item.status === "confirmed")
+    .map((item): Appointment => ({
+      ...item,
+      id: `sandbox_busy_${item.id}`,
+      clinicId: SANDBOX_CLINIC_ID,
+      // Врачи в песочнице скопированы с тем же префиксом, что и здесь.
+      staffId: item.staffId ? `sandbox_${item.staffId}` : null,
+      patientName: "",
+      patientPhone: "",
+      notes: null,
+    }));
+  return [...own, ...occupied];
 }
 
 /** Есть ли уже готовая песочница. */

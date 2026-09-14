@@ -129,6 +129,8 @@ export interface Appointment {
   patientPhone: string
   serviceId: string
   serviceName: string
+  /** Идентификатор врача нужен календарю для устойчивой группировки колонок. */
+  staffId?: string | null
   /** Врач, который принимает. null — сотрудники не заведены или запись старая. */
   staffName?: string | null
   start: string

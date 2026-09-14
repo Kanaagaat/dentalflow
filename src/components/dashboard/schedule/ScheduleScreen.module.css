@@ -3,7 +3,7 @@
   gap: var(--space-5);
   min-width: 0;
   width: 100%;
-  max-width: 1240px;
+  max-width: 1560px;
 }
 
 .headerActions {
@@ -11,8 +11,20 @@
   gap: var(--space-2);
 }
 
+/*
+ * На телефоне заголовок стоит над календарём, и неактивная кнопка «Сохранить»
+ * отнимала у него целую строку. Появляется, как только в расписании есть что
+ * сохранять.
+ */
+@media (max-width: 767px) {
+  .saveIdle {
+    display: none;
+  }
+}
+
 .appointments {
-  max-width: 1240px;
+  width: 100%;
+  max-width: 1560px;
   margin-bottom: var(--space-5);
 }
 

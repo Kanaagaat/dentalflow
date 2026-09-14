@@ -155,3 +155,44 @@ test("очистка рабочей клиники под видом песоч�
 
   assert.ok((await dentalRepository.listServices(PRIMARY_CLINIC_ID)).length > 0);
 });
+
+test("проверка не предлагает время, занятое в настоящем календаре", async () => {
+  await prepareAgentSandbox(true);
+  const [first] = await listAvailableSlots(SANDBOX_CLINIC_ID, 60, 1);
+  assert.ok(first, "для проверки нужен свободный интервал");
+
+  const [service] = await dentalRepository.listServices(PRIMARY_CLINIC_ID);
+  // Приём добавлен в календарь уже после открытия проверки — песочницу заново
+  // не готовили, а время всё равно должно считаться занятым.
+  await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Настоящий пациент",
+    patientPhone: "+7 700 555 11 22",
+    serviceId: service.id,
+    startsAt: first.startsAt,
+    endsAt: first.endsAt,
+    staffId: null,
+    source: "admin",
+  });
+
+  const sandboxSlots = await listAvailableSlots(SANDBOX_CLINIC_ID, 60, 5);
+  assert.equal(
+    sandboxSlots.some((slot) => slot.startsAt === first.startsAt),
+    false,
+    "занятое время не должно предлагаться в проверке",
+  );
+
+  const reply = await processPatientMessage({
+    clinicId: SANDBOX_CLINIC_ID,
+    conversationId: "sandbox_busy",
+    patientName: "Тестовый пациент",
+    patientPhone: "+7 700 000 00 01",
+    message: "Хочу записаться на лечение кариеса",
+    runtimeMode: "automatic",
+  });
+  assert.equal(reply.slots?.some((slot) => slot.startsAt === first.startsAt), false);
+  assert.equal(
+    JSON.stringify(reply).includes("Настоящий пациент"),
+    false,
+    "данные настоящих пациентов в песочницу не попадают",
+  );
+});

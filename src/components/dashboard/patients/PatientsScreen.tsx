@@ -4,6 +4,8 @@ import { useState } from "react"
 import Link from "next/link"
 import { MessagesSquare, Pencil, Plus, Search, Trash2, Users } from "lucide-react"
 import type { Patient, PatientInput } from "@/lib/types"
+import { birthDateProblem, EARLIEST_BIRTH_DATE, localDateKey } from "@/lib/data/birth-date"
+import { phoneKey } from "@/lib/data/phone"
 import { PageHeader } from "../layout/PageHeader"
 import { Panel } from "../ui/Panel"
 import { Button, IconButton } from "../ui/Button"
@@ -49,6 +51,9 @@ function validate(draft: Draft): string | null {
   if (digits.length < 10) {
     return "Укажите телефон полностью, например +7 700 123 45 67."
   }
+  const birthDate = draft.birthDate.trim()
+  const problem = birthDate ? birthDateProblem(birthDate, localDateKey()) : null
+  if (problem) return `${problem}.`
   return null
 }
 
@@ -104,10 +109,17 @@ export function PatientsScreen() {
           "PATCH",
           payload
         )
-        replace((data ?? []).map((item) => (item.id === updated.id ? updated : item)))
+        // Строка заменяется по id, с которым её открыли: у собранной карточки
+        // после первой правки id другой, и поиск по новому её не находил.
+        replace((data ?? []).map((item) => (item.id === editingId ? updated : item)))
       }
       setSavedName(payload.name)
       setEditingId(null)
+      // Список — объединение карточек, записей и диалогов, и одна правка может
+      // его перестроить: смена номера сливает или разделяет людей. Точный
+      // состав знает только сервер, поэтому после сохранения список
+      // перечитывается, а не собирается на клиенте.
+      reload()
     } catch (cause) {
       setFormError(
         cause instanceof Error ? cause.message : "Не удалось сохранить пациента."
@@ -124,6 +136,8 @@ export function PatientsScreen() {
       await apiSend<void>(`/api/dashboard/patients/${patient.id}`, "DELETE")
       replace((data ?? []).filter((item) => item.id !== patient.id))
       setConfirmId(null)
+      // Удалённая карточка человека с записями вернётся собранной из них.
+      reload()
     } catch (cause) {
       setListError(
         cause instanceof Error ? cause.message : "Не удалось удалить пациента."
@@ -250,6 +264,7 @@ export function PatientsScreen() {
                         <td className={styles.editCell} colSpan={6}>
                           <PatientForm
                             draft={draft}
+                            original={patient}
                             onChange={setDraft}
                             onSave={handleSave}
                             onCancel={() => setEditingId(null)}
@@ -365,6 +380,7 @@ export function PatientsScreen() {
 
 function PatientForm({
   draft,
+  original,
   onChange,
   onSave,
   onCancel,
@@ -374,6 +390,8 @@ function PatientForm({
   submitLabel,
 }: {
   draft: Draft
+  /** Карточка до правки; у новой её нет. */
+  original?: Patient
   onChange: (draft: Draft) => void
   onSave: () => void
   onCancel: () => void
@@ -383,6 +401,23 @@ function PatientForm({
   submitLabel: string
 }) {
   const update = (patch: Partial<Draft>) => onChange({ ...draft, ...patch })
+  // Номер связывает карточку с записями и перепиской, поэтому его смена —
+  // не опечатка в поле, а перенос истории. Об этом нужно сказать до сохранения.
+  const newDigits = phoneKey(draft.phone)
+  const phoneChanged =
+    Boolean(original) && newDigits.length >= 10 && newDigits !== phoneKey(original?.phone ?? "")
+  const phoneNotice = phoneChanged
+    ? [
+        original?.appointmentsCount
+          ? "Записи на приём перейдут на новый номер, напоминания придут на него."
+          : null,
+        original?.conversationId
+          ? "Переписка в WhatsApp останется у прежнего номера: с него пишет пациент."
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : ""
 
   return (
     <form
@@ -426,6 +461,8 @@ function PatientForm({
           <TextInput
             id={`${idPrefix}-birth-date`}
             type="date"
+            min={EARLIEST_BIRTH_DATE}
+            max={localDateKey()}
             value={draft.birthDate}
             aria-describedby={`${idPrefix}-birth-date-hint`}
             onChange={(event) => update({ birthDate: event.target.value })}
@@ -447,6 +484,11 @@ function PatientForm({
         />
       </Field>
 
+      {phoneNotice ? (
+        <p className={styles.phoneNotice} role="status">
+          {phoneNotice}
+        </p>
+      ) : null}
       {error ? <FormMessage tone="danger">{error}</FormMessage> : null}
 
       <div className={styles.formActions}>

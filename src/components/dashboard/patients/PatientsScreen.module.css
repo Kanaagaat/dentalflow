@@ -154,6 +154,16 @@
   min-height: 76px;
 }
 
+.phoneNotice {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-info-soft);
+  color: var(--color-info);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
 .formActions {
   display: flex;
   flex-wrap: wrap;

@@ -184,6 +184,7 @@ export function mapCoreAppointment(
     patientPhone: appointment.patientPhone,
     serviceId: appointment.serviceId,
     serviceName: service?.name ?? "Стоматологический приём",
+    staffId: appointment.staffId ?? null,
     staffName: staff ? staffLabel(staff) : null,
     start: appointment.startsAt,
     end: appointment.endsAt,

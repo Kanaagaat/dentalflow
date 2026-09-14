@@ -159,6 +159,12 @@ export interface DentalRepository {
     input: NewPatient,
     source?: Patient["source"],
   ): Promise<Patient>;
+  /**
+   * Правит карточку. Смена телефона переносит на новый номер и записи на приём
+   * со старым: записи связаны с карточкой номером, и без переноса история
+   * пациента осталась бы у старого телефона отдельным человеком. Переписка не
+   * переносится — её номер задаёт WhatsApp, а не клиника.
+   */
   updatePatient(
     clinicId: string,
     patientId: string,

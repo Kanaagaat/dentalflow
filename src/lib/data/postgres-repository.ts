@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { query, queryOne, transaction } from "@/lib/db/client";
 import { assertSandbox, buildDashboard } from "@/lib/data/memory-repository";
 import { formatPhone, isDialablePhone, phoneKey } from "@/lib/data/phone";
+import { assertBirthDate } from "@/lib/data/birth-date";
 import {
   defaultAgentSettings,
   defaultAvailability,
@@ -404,6 +405,14 @@ function directoryWriteError(error: unknown): Error {
     );
   }
   return error as Error;
+}
+
+/**
+ * Как номер с этим ключом мог быть записан цифрами: `7…`, `8…` или без кода
+ * страны. Грубый фильтр для запроса — точное совпадение проверяет `phoneKey`.
+ */
+function rawPhoneVariants(key: string): string[] {
+  return [...new Set([key, `8${key.slice(1)}`, key.slice(1)])];
 }
 
 function toPatient(row: PatientRow): Patient {
@@ -1014,6 +1023,7 @@ export class PostgresDentalRepository implements DentalRepository {
     if (!isDialablePhone(input.phone)) {
       throw new Error("Номер телефона выглядит неполным");
     }
+    if (input.birthDate) assertBirthDate(input.birthDate);
     try {
       const row = await queryOne<PatientRow>(
         `insert into patients (id, clinic_id, name, phone, phone_key, birth_date,
@@ -1055,31 +1065,65 @@ export class PostgresDentalRepository implements DentalRepository {
     if (patch.phone !== undefined && !isDialablePhone(patch.phone)) {
       throw new Error("Номер телефона выглядит неполным");
     }
+    if (patch.birthDate) assertBirthDate(patch.birthDate);
     try {
-      const row = await queryOne<PatientRow>(
-        `update patients set
-           name       = coalesce($3, name),
-           phone      = coalesce($4, phone),
-           phone_key  = coalesce($5, phone_key),
-           birth_date = case when $6::boolean then $7::date else birth_date end,
-           notes      = case when $8::boolean then $9 else notes end,
-           updated_at = now()
-         where clinic_id = $1 and id = $2
-         returning ${PATIENT_COLUMNS}`,
-        [
-          clinicId,
-          patientId,
-          patch.name === undefined ? null : patch.name.trim(),
-          patch.phone === undefined ? null : formatPhone(patch.phone),
-          patch.phone === undefined ? null : phoneKey(patch.phone),
-          patch.birthDate !== undefined,
-          patch.birthDate || null,
-          patch.notes !== undefined,
-          patch.notes || null,
-        ],
-      );
-      if (!row) throw new Error("Пациент не найден");
-      return toPatient(row);
+      return await transaction(async (client) => {
+        const current = await client.query<{ phone_key: string }>(
+          `select phone_key from patients where clinic_id = $1 and id = $2 for update`,
+          [clinicId, patientId],
+        );
+        const previousKey = current.rows[0]?.phone_key;
+        if (previousKey === undefined) throw new Error("Пациент не найден");
+
+        const updated = await client.query<PatientRow>(
+          `update patients set
+             name       = coalesce($3, name),
+             phone      = coalesce($4, phone),
+             phone_key  = coalesce($5, phone_key),
+             birth_date = case when $6::boolean then $7::date else birth_date end,
+             notes      = case when $8::boolean then $9 else notes end,
+             updated_at = now()
+           where clinic_id = $1 and id = $2
+           returning ${PATIENT_COLUMNS}`,
+          [
+            clinicId,
+            patientId,
+            patch.name === undefined ? null : patch.name.trim(),
+            patch.phone === undefined ? null : formatPhone(patch.phone),
+            patch.phone === undefined ? null : phoneKey(patch.phone),
+            patch.birthDate !== undefined,
+            patch.birthDate || null,
+            patch.notes !== undefined,
+            patch.notes || null,
+          ],
+        );
+        const row = updated.rows[0];
+        if (!row) throw new Error("Пациент не найден");
+
+        // Записи связаны с карточкой номером. Исправленный номер без переноса
+        // записей оставил бы историю у старого — и в списке появился бы второй
+        // человек со старым телефоном и всеми приёмами. В той же транзакции:
+        // карточка и её записи не должны разойтись даже на мгновение.
+        if (row.phone_key !== previousKey) {
+          const candidates = await client.query<{ id: string; patient_phone: string }>(
+            `select id, patient_phone from appointments
+              where clinic_id = $1
+                and regexp_replace(patient_phone, '\\D', '', 'g') = any($2::text[])`,
+            [clinicId, rawPhoneVariants(previousKey)],
+          );
+          const ids = candidates.rows
+            .filter((item) => phoneKey(item.patient_phone) === previousKey)
+            .map((item) => item.id);
+          if (ids.length > 0) {
+            await client.query(
+              `update appointments set patient_phone = $3
+                where clinic_id = $1 and id = any($2::text[])`,
+              [clinicId, ids, row.phone],
+            );
+          }
+        }
+        return toPatient(row);
+      });
     } catch (error) {
       if (error instanceof Error && (error as { code?: string }).code === UNIQUE_VIOLATION) {
         throw new Error("Пациент с таким номером уже есть");

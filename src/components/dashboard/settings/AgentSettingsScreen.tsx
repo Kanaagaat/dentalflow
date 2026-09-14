@@ -240,6 +240,13 @@ export function AgentSettingsScreen() {
                 </Select>
               </Field>
             </div>
+            {draft.language === "en" ? (
+              <p className={styles.note}>
+                Названия услуг и цены агент берёт из каталога как есть. Приветствие и
+                текст для срочных случаев напишите по-английски — русский текст в
+                английских ответах заменяется стандартным.
+              </p>
+            ) : null}
           </Panel>
 
           <Panel
