@@ -1,4 +1,5 @@
 import { dentalRepository } from "@/lib/data/repository";
+import { listBusyAppointments } from "@/lib/agent/sandbox";
 import {
   staffDayRule,
   staffForService,
@@ -109,7 +110,7 @@ export async function listAvailableSlots(
   const [clinic, rules, allAppointments, exceptions, allStaff] = await Promise.all([
     dentalRepository.getClinic(clinicId),
     dentalRepository.listAvailability(clinicId),
-    dentalRepository.listAppointments(clinicId),
+    listBusyAppointments(clinicId),
     dentalRepository.listAvailabilityExceptions(clinicId),
     dentalRepository.listStaff(clinicId),
   ]);
@@ -313,7 +314,7 @@ export async function checkAppointmentSlot(
     await Promise.all([
       dentalRepository.getClinic(clinicId),
       dentalRepository.listAvailability(clinicId),
-      dentalRepository.listAppointments(clinicId),
+      listBusyAppointments(clinicId),
       dentalRepository.listAvailabilityExceptions(clinicId),
       dentalRepository.listStaff(clinicId),
       dentalRepository.listServices(clinicId),

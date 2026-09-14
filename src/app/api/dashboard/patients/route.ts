@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { patientInputSchema } from "../_schemas"
+import { patientInputError, patientInputSchema } from "../_schemas"
 import { listDashboardPatients, mapCorePatient } from "@/lib/dashboard-view"
 import { dentalRepository } from "@/lib/data/repository"
 import { requireSession } from "@/lib/auth/guard"
@@ -30,7 +30,10 @@ export async function POST(request: NextRequest) {
 
   const parsed = patientInputSchema.safeParse(await request.json())
   if (!parsed.success) {
-    return NextResponse.json({ error: "Проверьте имя и телефон пациента." }, { status: 400 })
+    return NextResponse.json(
+      { error: patientInputError(parsed.error, "Проверьте имя и телефон пациента.") },
+      { status: 400 }
+    )
   }
 
   try {

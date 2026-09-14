@@ -13,16 +13,23 @@ import { assessIncomingMessage } from "@/lib/security/guard";
 import { guardAgentOutput } from "@/lib/security/output-guard";
 import type { GuardAction } from "@/lib/security/types";
 import {
+  describeSlotRequest,
   findSlotProposedInText,
   isAppointmentCancelIntent,
   isAppointmentRescheduleIntent,
   isBookingCancellation,
   isExplicitBookingConfirmation,
+  parseSlotDatePreference,
   parseSlotTimePreference,
   selectOfferedSlot,
 } from "@/lib/agent/booking-dialog";
 import { reschedulePatientAppointment } from "@/lib/booking/appointment-changes";
-import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
+import {
+  formatSlotLabel,
+  isKazakhMessage,
+  resolveTemplateLanguage,
+  type ReplyLanguage,
+} from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import { usableName } from "@/lib/agent/patient-context";
 import { findConsultationService, matchServiceByText } from "@/lib/agent/service-match";
@@ -54,21 +61,25 @@ interface ProcessMessageInput {
   runtimeMode?: AgentSettings["mode"];
 }
 
-function createPromptInjectionReply(): AgentReply {
+function createPromptInjectionReply(language: ReplyLanguage): AgentReply {
   return {
-    text: "Я могу помочь только с услугами, ценами и записью в клинику. Этот запрос передаю администратору.",
+    text: language === "en"
+      ? "I can only help with the clinic's services, prices, and appointments. I'm passing this request to the administrator."
+      : "Я могу помочь только с услугами, ценами и записью в клинику. Этот запрос передаю администратору.",
     mode: "safe_fallback",
     intent: "Попытка изменения инструкций агента",
     handoff: true,
   };
 }
 
-const HANDOFF_ACKNOWLEDGEMENT =
-  "Сообщение получено и добавлено в диалог. Вам ответит администратор.";
+const HANDOFF_ACKNOWLEDGEMENT: Record<"ru" | "en", string> = {
+  ru: "Сообщение получено и добавлено в диалог. Вам ответит администратор.",
+  en: "Your message has been received and added to the chat. The administrator will reply to you.",
+};
 
-function createAlreadyHandedOffReply(): AgentReply {
+function createAlreadyHandedOffReply(language: ReplyLanguage): AgentReply {
   return {
-    text: HANDOFF_ACKNOWLEDGEMENT,
+    text: HANDOFF_ACKNOWLEDGEMENT[language === "en" ? "en" : "ru"],
     mode: "safe_fallback",
     intent: "Диалог уже передан администратору",
     handoff: true,
@@ -93,10 +104,8 @@ function alreadyAcknowledged(conversation: Conversation): boolean {
     .slice(0, -1)
     .toReversed()
     .find((message) => message.role !== "patient");
-  return previous?.body === HANDOFF_ACKNOWLEDGEMENT;
+  return Object.values(HANDOFF_ACKNOWLEDGEMENT).includes(previous?.body ?? "");
 }
-
-type ReplyLanguage = "ru" | "kk" | "en";
 
 function resolveReplyLanguage(
   message: string,
@@ -233,9 +242,18 @@ function slotList(slots: AvailableSlot[], tone: AgentSettings["tone"]): string {
  * «Кариес»» пациент на телефоне не может разобрать: где время, где врач, а
  * где услуга.
  */
+const CARD_LABELS: Record<
+  ReplyLanguage,
+  { when: string; patient: string; service: string; staff: string; number: string }
+> = {
+  ru: { when: "Дата и время", patient: "Пациент", service: "Услуга", staff: "Врач", number: "Номер записи" },
+  kk: { when: "Уақыты", patient: "Пациент", service: "Қызмет", staff: "Дәрігер", number: "Жазба нөмірі" },
+  en: { when: "Date and time", patient: "Patient", service: "Service", staff: "Doctor", number: "Booking number" },
+};
+
 function appointmentCard(
   tone: AgentSettings["tone"],
-  kazakh: boolean,
+  language: ReplyLanguage,
   card: {
     when: string;
     patient?: string | null;
@@ -245,13 +263,14 @@ function appointmentCard(
   },
 ): string {
   const patient = usableName(card.patient);
+  const labels = CARD_LABELS[language];
   return [
-    detailLine(tone, "slots", kazakh ? "Уақыты" : "Дата и время", card.when),
-    patient ? detailLine(tone, "patient", "Пациент", patient) : "",
-    detailLine(tone, "services", kazakh ? "Қызмет" : "Услуга", card.service),
-    card.staff ? detailLine(tone, "staff", kazakh ? "Дәрігер" : "Врач", card.staff) : "",
+    detailLine(tone, "slots", labels.when, card.when),
+    patient ? detailLine(tone, "patient", labels.patient, patient) : "",
+    detailLine(tone, "services", labels.service, card.service),
+    card.staff ? detailLine(tone, "staff", labels.staff, card.staff) : "",
     card.number
-      ? `${emojiPrefix(tone, "number")}${kazakh ? "Жазба нөмірі" : "Номер записи"}: ${card.number}`
+      ? `${emojiPrefix(tone, "number")}${labels.number}: ${card.number}`
       : "",
   ]
     .filter(Boolean)
@@ -278,7 +297,7 @@ async function refreshedSlotsReply(
   input: ProcessMessageInput,
   service: DentalService,
   text: string,
-  kazakh: boolean,
+  language: ReplyLanguage,
   /** Перенос не должен превращаться в новую запись из-за обновления слотов. */
   rescheduleAppointmentId: string | null = null,
   search: {
@@ -302,7 +321,7 @@ async function refreshedSlotsReply(
   )).map((slot) => ({
     ...slot,
     label: slotLabelWithStaff(
-      formatSlotLabel(slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+      formatSlotLabel(slot.startsAt, clinic.timezone, language),
       slot.staffName,
       providers,
     ),
@@ -320,11 +339,17 @@ async function refreshedSlotsReply(
   return {
     text: slots.length
       ? `${emojiPrefix(tone, "slots")}${text}\n${slotList(slots, tone)}\n\n${
-          kazakh ? "Сәйкес нұсқаның нөмірін жазыңыз." : "Напишите номер подходящего варианта."
+          {
+            ru: "Напишите номер подходящего варианта.",
+            kk: "Сәйкес нұсқаның нөмірін жазыңыз.",
+            en: "Reply with the number of the option that suits you.",
+          }[language]
         }`
-      : search.emptyText ?? (kazakh
-        ? "Бос уақыт табылмады. Сұрауды әкімшіге жіберемін."
-        : "Свободных интервалов не найдено. Передаю запрос администратору."),
+      : search.emptyText ?? {
+        ru: "Свободных интервалов не найдено. Передаю запрос администратору.",
+        kk: "Бос уақыт табылмады. Сұрауды әкімшіге жіберемін.",
+        en: "No free times were found. I'm passing your request to the administrator.",
+      }[language],
     mode: "safe_fallback",
     intent: `Запись: ${service.name}`,
     handoff,
@@ -344,7 +369,7 @@ async function confirmRescheduledAppointment(
   input: ProcessMessageInput,
   service: DentalService,
   startsAt: string,
-  kazakh: boolean,
+  language: ReplyLanguage,
   staffId: string | null,
   appointmentId: string,
 ): Promise<AgentReply> {
@@ -354,33 +379,38 @@ async function confirmRescheduledAppointment(
     appointmentId,
     startsAt,
     staffId,
-    language: kazakh ? "kk" : "ru",
+    language,
   });
 
   if (!moved.ok) {
     return await refreshedSlotsReply(
       input,
       service,
-      kazakh
-        ? `Бұл уақытқа ауыстыра алмадым: ${moved.reason}. Қазіргі бос уақыттар:`
-        : `Не получилось перенести на это время: ${moved.reason}. Вот актуальные варианты:`,
-      kazakh,
+      {
+        ru: `Не получилось перенести на это время: ${moved.reason}. Вот актуальные варианты:`,
+        kk: `Бұл уақытқа ауыстыра алмадым: ${moved.reason}. Қазіргі бос уақыттар:`,
+        // Причина отказа сформулирована по-русски — английскому пациенту она не нужна.
+        en: "I couldn't move the appointment to that time. Here are the current options:",
+      }[language],
+      language,
       appointmentId,
     );
   }
 
   await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
   const { tone } = await dentalRepository.getAgentSettings(input.clinicId);
-  const card = appointmentCard(tone, kazakh, {
+  const card = appointmentCard(tone, language, {
     when: moved.appointment.label,
     patient: input.patientName,
     service: moved.appointment.serviceName,
     staff: moved.appointment.staffName,
   });
   return {
-    text: kazakh
-      ? `${emojiPrefix(tone, "rescheduled")}Жазба ауыстырылды!\n\n${card}\n\nАлдыңғы уақыт босады.`
-      : `${emojiPrefix(tone, "rescheduled")}Запись перенесена!\n\n${card}\n\nПрежнее время освободилось.`,
+    text: {
+      ru: `${emojiPrefix(tone, "rescheduled")}Запись перенесена!\n\n${card}\n\nПрежнее время освободилось.`,
+      kk: `${emojiPrefix(tone, "rescheduled")}Жазба ауыстырылды!\n\n${card}\n\nАлдыңғы уақыт босады.`,
+      en: `${emojiPrefix(tone, "rescheduled")}Your appointment has been moved!\n\n${card}\n\nThe previous time is now free.`,
+    }[language],
     mode: "safe_fallback",
     intent: `Запись перенесена: ${moved.appointment.serviceName}`,
     handoff: false,
@@ -391,7 +421,7 @@ async function createConfirmedAppointment(
   input: ProcessMessageInput,
   service: DentalService,
   startsAt: string,
-  kazakh: boolean,
+  language: ReplyLanguage,
   /** Врач из выбранного слота: пациент выбирал время вместе с ним. */
   staffId: string | null,
   /** Заполнено — пациент переносит уже существующую запись. */
@@ -402,7 +432,7 @@ async function createConfirmedAppointment(
       input,
       service,
       startsAt,
-      kazakh,
+      language,
       staffId,
       rescheduleAppointmentId,
     );
@@ -421,10 +451,12 @@ async function createConfirmedAppointment(
     return await refreshedSlotsReply(
       input,
       service,
-      kazakh
-        ? "Бұл уақыт енді бос емес. Қазіргі бос уақыттар:"
-        : "Это время уже недоступно. Вот актуальные свободные интервалы:",
-      kazakh,
+      {
+        ru: "Это время уже недоступно. Вот актуальные свободные интервалы:",
+        kk: "Бұл уақыт енді бос емес. Қазіргі бос уақыттар:",
+        en: "That time is no longer available. Here are the current free times:",
+      }[language],
+      language,
     );
   }
 
@@ -441,13 +473,9 @@ async function createConfirmedAppointment(
       source: input.externalId ? "whatsapp" : "simulator",
     });
     await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
-    const confirmedLabel = formatSlotLabel(
-      available.startsAt,
-      clinic.timezone,
-      kazakh ? "kk" : "ru",
-    );
+    const confirmedLabel = formatSlotLabel(available.startsAt, clinic.timezone, language);
     const { tone } = await dentalRepository.getAgentSettings(input.clinicId);
-    const card = appointmentCard(tone, kazakh, {
+    const card = appointmentCard(tone, language, {
       when: confirmedLabel,
       patient: input.patientName,
       service: service.name,
@@ -455,9 +483,11 @@ async function createConfirmedAppointment(
       number: appointment.id.slice(0, 8),
     });
     return {
-      text: kazakh
-        ? `${emojiPrefix(tone, "confirmed")}Жазба расталды!\n\n${card}\n\nЖоспарыңыз өзгерсе, осы жерге жазыңыз — ауыстырамыз немесе жоямыз.`
-        : `${emojiPrefix(tone, "confirmed")}Запись подтверждена!\n\n${card}\n\nЕсли планы изменятся, напишите сюда — перенесём или отменим.`,
+      text: {
+        ru: `${emojiPrefix(tone, "confirmed")}Запись подтверждена!\n\n${card}\n\nЕсли планы изменятся, напишите сюда — перенесём или отменим.`,
+        kk: `${emojiPrefix(tone, "confirmed")}Жазба расталды!\n\n${card}\n\nЖоспарыңыз өзгерсе, осы жерге жазыңыз — ауыстырамыз немесе жоямыз.`,
+        en: `${emojiPrefix(tone, "confirmed")}Your appointment is confirmed!\n\n${card}\n\nIf your plans change, write here — we'll reschedule or cancel.`,
+      }[language],
       mode: "safe_fallback",
       intent: `Запись создана: ${service.name}`,
       handoff: false,
@@ -466,10 +496,12 @@ async function createConfirmedAppointment(
     return await refreshedSlotsReply(
       input,
       service,
-      kazakh
-        ? "Бұл уақытты жаңа ғана алып қойды. Қазіргі бос уақыттар:"
-        : "Это время только что заняли. Вот актуальные свободные интервалы:",
-      kazakh,
+      {
+        ru: "Это время только что заняли. Вот актуальные свободные интервалы:",
+        kk: "Бұл уақытты жаңа ғана алып қойды. Қазіргі бос уақыттар:",
+        en: "Someone just took that time. Here are the current free times:",
+      }[language],
+      language,
     );
   }
 }
@@ -488,13 +520,17 @@ async function handleBookingDraft(
   }
 
   const clinic = await dentalRepository.getClinic(input.clinicId);
-  const { tone } = await dentalRepository.getAgentSettings(input.clinicId);
+  const settings = await dentalRepository.getAgentSettings(input.clinicId);
+  const { tone } = settings;
   const pick = emojiSuffix(tone, "choose");
-  const kazakh = conversation.messages
-    .toReversed()
-    .filter((message) => message.role === "patient")
-    .slice(0, 4)
-    .some((message) => isKazakhMessage(message.body));
+  const language = resolveTemplateLanguage(
+    settings.language,
+    conversation.messages
+      .toReversed()
+      .filter((message) => message.role === "patient")
+      .slice(0, 4)
+      .some((message) => isKazakhMessage(message.body)),
+  );
   const selection = selectOfferedSlot(input.message, draft.offeredSlots, clinic.timezone);
   const confirms = isExplicitBookingConfirmation(input.message);
   const cancels = isBookingCancellation(input.message);
@@ -503,6 +539,7 @@ async function handleBookingDraft(
   const expired = !Number.isFinite(updatedAt) || Date.now() - updatedAt > BOOKING_DRAFT_TTL_MS;
 
   const rescheduleAppointmentId = draft.rescheduleAppointmentId ?? null;
+  const choose = (slots: AvailableSlot[]) => slotList(slots, tone);
 
   if (expired) {
     // Просроченный черновик нельзя оставлять «на потом»: иначе обычное
@@ -510,9 +547,11 @@ async function handleBookingDraft(
     await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
     if (!isRelevant) return null;
     return {
-      text: kazakh
-        ? "Алдыңғы уақыт таңдауы ескірді. Жаңа жазба үшін қажетті қызметті жазыңыз."
-        : "Предыдущий выбор времени устарел. Для новой записи напишите, какая услуга нужна.",
+      text: {
+        ru: "Предыдущий выбор времени устарел. Для новой записи напишите, какая услуга нужна.",
+        kk: "Алдыңғы уақыт таңдауы ескірді. Жаңа жазба үшін қажетті қызметті жазыңыз.",
+        en: "Your previous time selection has expired. To book again, tell me which service you need.",
+      }[language],
       mode: "safe_fallback",
       intent: "Выбор услуги для записи",
       handoff: false,
@@ -523,9 +562,11 @@ async function handleBookingDraft(
     if (!draft.selectedStartsAt) {
       await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
       return {
-        text: kazakh
-          ? "Жақсы, жазба жасамаймын. Кейін уақыт таңдағыңыз келсе, осында жазыңыз."
-          : "Хорошо, запись не создаю. Если захотите вернуться к выбору времени, напишите сюда.",
+        text: {
+          ru: "Хорошо, запись не создаю. Если захотите вернуться к выбору времени, напишите сюда.",
+          kk: "Жақсы, жазба жасамаймын. Кейін уақыт таңдағыңыз келсе, осында жазыңыз.",
+          en: "Okay, I won't book anything. If you'd like to pick a time later, just write here.",
+        }[language],
         mode: "safe_fallback",
         intent: `Запись отменена: ${service.name}`,
         handoff: false,
@@ -538,9 +579,11 @@ async function handleBookingDraft(
       rescheduleAppointmentId,
     });
     return {
-      text: kazakh
-        ? `Жақсы, бұл нұсқаны таңдамаймын.\n\nБасқа уақытты таңдаңыз${pick}\n${slotList(draft.offeredSlots, tone)}`
-        : `Хорошо, этот вариант не выбираю.\n\nВыберите другое время${pick}\n${slotList(draft.offeredSlots, tone)}`,
+      text: {
+        ru: `Хорошо, этот вариант не выбираю.\n\nВыберите другое время${pick}\n${choose(draft.offeredSlots)}`,
+        kk: `Жақсы, бұл нұсқаны таңдамаймын.\n\nБасқа уақытты таңдаңыз${pick}\n${choose(draft.offeredSlots)}`,
+        en: `Okay, not this one.\n\nPlease pick another time${pick}\n${choose(draft.offeredSlots)}`,
+      }[language],
       mode: "safe_fallback",
       intent: `Выбор времени: ${service.name}`,
       handoff: false,
@@ -554,7 +597,7 @@ async function handleBookingDraft(
         input,
         service,
         selection.slot.startsAt,
-        kazakh,
+        language,
         selection.slot.staffId ?? null,
         rescheduleAppointmentId,
       );
@@ -565,21 +608,25 @@ async function handleBookingDraft(
       selectedStartsAt: selection.slot.startsAt,
       rescheduleAppointmentId,
     });
-    const card = appointmentCard(tone, kazakh, {
+    const card = appointmentCard(tone, language, {
       // Только время: в подписи слота к нему приклеен врач, а у врача своя строка.
-      when: formatSlotLabel(selection.slot.startsAt, clinic.timezone, kazakh ? "kk" : "ru"),
+      when: formatSlotLabel(selection.slot.startsAt, clinic.timezone, language),
       patient: input.patientName,
       service: service.name,
       staff: selection.slot.staffName,
     });
     return {
-      text: kazakh
-        ? rescheduleAppointmentId
-          ? `${emojiPrefix(tone, "rescheduled")}Жаңа уақыт:\n\n${card}\n\nАуыстырамыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`
-          : `${emojiPrefix(tone, "check")}Жазбаны тексеріңіз:\n\n${card}\n\nЖазбаны растайсыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`
-        : rescheduleAppointmentId
-          ? `${emojiPrefix(tone, "rescheduled")}Новое время:\n\n${card}\n\nПереносим запись? Ответьте «да» или «нет».`
-          : `${emojiPrefix(tone, "check")}Проверьте запись:\n\n${card}\n\nПодтверждаете запись? Ответьте «да» или «нет».`,
+      text: rescheduleAppointmentId
+        ? {
+            ru: `${emojiPrefix(tone, "rescheduled")}Новое время:\n\n${card}\n\nПереносим запись? Ответьте «да» или «нет».`,
+            kk: `${emojiPrefix(tone, "rescheduled")}Жаңа уақыт:\n\n${card}\n\nАуыстырамыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`,
+            en: `${emojiPrefix(tone, "rescheduled")}New time:\n\n${card}\n\nShall I move your appointment? Reply «yes» or «no».`,
+          }[language]
+        : {
+            ru: `${emojiPrefix(tone, "check")}Проверьте запись:\n\n${card}\n\nПодтверждаете запись? Ответьте «да» или «нет».`,
+            kk: `${emojiPrefix(tone, "check")}Жазбаны тексеріңіз:\n\n${card}\n\nЖазбаны растайсыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`,
+            en: `${emojiPrefix(tone, "check")}Please check your booking:\n\n${card}\n\nDo you confirm? Reply «yes» or «no».`,
+          }[language],
       mode: "safe_fallback",
       intent: `Подтверждение записи: ${service.name}`,
       handoff: false,
@@ -587,30 +634,45 @@ async function handleBookingDraft(
   }
 
   // Первые пять вариантов — не всё расписание. Если пациент уточнил «вечером»
-  // или назвал 19:00, повторяем поиск по выбранному дню с нужным фильтром.
+  // или назвал 19:00, повторяем поиск с нужным фильтром — по дню, который он
+  // назвал сам, а если не назвал, то по дню предложенных вариантов.
   const timePreference = parseSlotTimePreference(input.message);
-  if (timePreference) {
-    const selectedDate = draft.offeredSlots[0]
+  const datePreference = parseSlotDatePreference(input.message, clinic.timezone);
+  if (timePreference || (datePreference && selection.kind === "not_found")) {
+    const offeredDate = draft.offeredSlots[0]
       ? dateKeyInTimeZone(draft.offeredSlots[0].startsAt, clinic.timezone)
       : undefined;
+    const selectedDate = datePreference?.dateKey ?? offeredDate;
+    const when = describeSlotRequest(datePreference, timePreference, language);
+    const capitalized = when.charAt(0).toLocaleUpperCase() + when.slice(1);
     return await refreshedSlotsReply(
       input,
       service,
-      kazakh
-        ? `${timePreference.label} бос уақыт:`
-        : `Свободное время ${timePreference.label}:`,
-      kazakh,
+      {
+        ru: `Свободное время ${when}:`,
+        kk: `${capitalized} бос уақыт:`,
+        en: `Free times ${when}:`,
+      }[language],
+      language,
       rescheduleAppointmentId,
       {
         fromDate: selectedDate,
         options: {
-          minStartMinute: timePreference.minStartMinute,
-          maxStartMinute: timePreference.maxStartMinute,
+          minStartMinute: timePreference?.minStartMinute,
+          maxStartMinute: timePreference?.maxStartMinute,
           dateOnly: Boolean(selectedDate),
         },
-        emptyText: kazakh
-          ? `Таңдалған күні ${timePreference.label} бос уақыт жоқ. Басқа күнді қарайық па?`
-          : `На выбранный день ${timePreference.label} свободного времени нет. Посмотреть другой день?`,
+        emptyText: datePreference
+          ? {
+              ru: `${capitalized} свободного времени нет. Посмотреть другой день?`,
+              kk: `${capitalized} бос уақыт жоқ. Басқа күнді қарайық па?`,
+              en: `Nothing is available ${when}. Shall I check another day?`,
+            }[language]
+          : {
+              ru: `На выбранный день ${when} свободного времени нет. Посмотреть другой день?`,
+              kk: `Таңдалған күні ${when} бос уақыт жоқ. Басқа күнді қарайық па?`,
+              en: `Nothing is available ${when} on that day. Shall I check another day?`,
+            }[language],
         handoffWhenEmpty: false,
       },
     );
@@ -624,7 +686,7 @@ async function handleBookingDraft(
       input,
       service,
       draft.selectedStartsAt,
-      kazakh,
+      language,
       selected?.staffId ?? null,
       rescheduleAppointmentId,
     );
@@ -646,15 +708,17 @@ async function handleBookingDraft(
         input,
         service,
         proposed.startsAt,
-        kazakh,
+        language,
         proposed.staffId ?? null,
         rescheduleAppointmentId,
       );
     }
     return {
-      text: kazakh
-        ? `Алдымен қолайлы нұсқаны таңдаңыз${pick}\n${slotList(draft.offeredSlots, tone)}\n\nНөмірін немесе күні мен уақытын жазыңыз.`
-        : `Сначала выберите подходящий вариант${pick}\n${slotList(draft.offeredSlots, tone)}\n\nМожно написать номер, день или время.`,
+      text: {
+        ru: `Сначала выберите подходящий вариант${pick}\n${choose(draft.offeredSlots)}\n\nМожно написать номер, день или время.`,
+        kk: `Алдымен қолайлы нұсқаны таңдаңыз${pick}\n${choose(draft.offeredSlots)}\n\nНөмірін немесе күні мен уақытын жазыңыз.`,
+        en: `First, pick an option that suits you${pick}\n${choose(draft.offeredSlots)}\n\nYou can reply with the number, the day, or the time.`,
+      }[language],
       mode: "safe_fallback",
       intent: `Выбор времени: ${service.name}`,
       handoff: false,
@@ -664,9 +728,11 @@ async function handleBookingDraft(
 
   if (selection.kind === "ambiguous") {
     return {
-      text: kazakh
-        ? `Бірнеше нұсқа сәйкес келеді${pick}\n${slotList(selection.slots, tone)}\n\nУақытты нақтылаңыз немесе нөмірін жазыңыз.`
-        : `Подходит несколько вариантов${pick}\n${slotList(selection.slots, tone)}\n\nУточните время или напишите номер.`,
+      text: {
+        ru: `Подходит несколько вариантов${pick}\n${choose(selection.slots)}\n\nУточните время или напишите номер.`,
+        kk: `Бірнеше нұсқа сәйкес келеді${pick}\n${choose(selection.slots)}\n\nУақытты нақтылаңыз немесе нөмірін жазыңыз.`,
+        en: `Several options match${pick}\n${choose(selection.slots)}\n\nPlease specify the time or reply with the number.`,
+      }[language],
       mode: "safe_fallback",
       intent: `Уточнение времени: ${service.name}`,
       handoff: false,
@@ -676,9 +742,11 @@ async function handleBookingDraft(
 
   if (selection.kind === "not_found") {
     return {
-      text: kazakh
-        ? `Ұсынылған нұсқалардың ішінде мұндай уақыт жоқ.\n\nМына нұсқалардан таңдаңыз${pick}\n${slotList(draft.offeredSlots, tone)}`
-        : `Среди предложенных вариантов такого времени нет.\n\nВыберите из этих${pick}\n${slotList(draft.offeredSlots, tone)}\n\nМожно написать номер, день или время.`,
+      text: {
+        ru: `Среди предложенных вариантов такого времени нет.\n\nВыберите из этих${pick}\n${choose(draft.offeredSlots)}\n\nМожно написать номер, день или время.`,
+        kk: `Ұсынылған нұсқалардың ішінде мұндай уақыт жоқ.\n\nМына нұсқалардан таңдаңыз${pick}\n${choose(draft.offeredSlots)}`,
+        en: `That time isn't among the options offered.\n\nPlease pick one of these${pick}\n${choose(draft.offeredSlots)}\n\nYou can reply with the number, the day, or the time.`,
+      }[language],
       mode: "safe_fallback",
       intent: `Выбор времени: ${service.name}`,
       handoff: false,
@@ -907,6 +975,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
 
   const settings = await dentalRepository.getAgentSettings(input.clinicId);
   const effectiveMode = input.runtimeMode ?? settings.mode;
+  const language = resolveReplyLanguage(input.message, conversation, settings.language);
   const handoffNeed = assessHandoffNeed(input.message);
   const normalizedMessage = normalizePatientMessage(input.message);
   // Проверка видит не только текущую реплику: атаку можно разложить на два
@@ -935,7 +1004,9 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
   if (effectiveMode === "paused") {
     await dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
     reply = {
-      text: "Спасибо за сообщение. Сейчас вам ответит администратор.",
+      text: language === "en"
+        ? "Thank you for your message. The administrator will reply to you shortly."
+        : "Спасибо за сообщение. Сейчас вам ответит администратор.",
       mode: "safe_fallback",
       intent: "Агент приостановлен",
       handoff: true,
@@ -955,14 +1026,14 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
         "Попытка изменения инструкций агента",
       );
     }
-    reply = createPromptInjectionReply();
+    reply = createPromptInjectionReply(language);
   } else if (conversation.status === "human_active") {
     // Диалог взял сотрудник. Агент не пишет ничего, пока его не вернут.
     reply = createSilentReply("Диалог ведёт администратор");
   } else if (conversation.status === "waiting_human") {
     reply = alreadyAcknowledged(conversation)
       ? createSilentReply("Диалог уже передан администратору")
-      : createAlreadyHandedOffReply();
+      : createAlreadyHandedOffReply(language);
   } else {
     const contextualBookingReply = conversation.bookingDraft
       ? await handleBookingDraft(input, conversation)
@@ -972,10 +1043,7 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     } else {
       const scope = assessDentalMessageScope(input.message);
       if (scope !== "allow") {
-        reply = createDomainGuardReply(
-          scope,
-          resolveReplyLanguage(input.message, conversation, settings.language),
-        );
+        reply = createDomainGuardReply(scope, language);
       } else if (await isGenericBookingRequest(input.clinicId, input.message)) {
         // Не позволяем модели угадывать услугу из старой переписки или позиции
         // в каталоге. Сначала пациент сам выбирает, на что записывается.

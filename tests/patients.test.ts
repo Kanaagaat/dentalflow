@@ -20,6 +20,8 @@ import {
   isDerivedPatientId,
   listDashboardPatients,
 } from "@/lib/dashboard-view";
+import { birthDateProblem, latestBirthDateKey } from "@/lib/data/birth-date";
+import { patientInputError, patientPatchSchema } from "@/app/api/dashboard/_schemas";
 import { installDemoClinic } from "./fixtures";
 
 beforeEach(() => {
@@ -231,4 +233,129 @@ test("картотека одной клиники не видна другой"
     await dentalRepository.findPatientByPhone("clinic_other", "+7 707 111 22 33"),
     null,
   );
+});
+
+test("дата рождения в будущем и несуществующая дата не сохраняются", async () => {
+  const now = new Date("2026-09-14T08:00:00Z");
+  assert.equal(birthDateProblem("2030-01-01", "2026-09-14"), "Дата рождения не может быть в будущем");
+  assert.equal(birthDateProblem("2026-02-30", "2026-09-14"), "Такой даты рождения не существует");
+  assert.equal(birthDateProblem("1850-05-01", "2026-09-14"), "Проверьте год рождения");
+  assert.equal(birthDateProblem("2026-09-14", "2026-09-14"), null);
+  // Сервер не знает пояс администратора: сегодняшняя дата где-то на Земле
+  // проходит, послезавтрашняя — нет.
+  assert.equal(latestBirthDateKey(now), "2026-09-14");
+  assert.equal(latestBirthDateKey(new Date("2026-09-14T12:00:00Z")), "2026-09-15");
+
+  await assert.rejects(
+    dentalRepository.createPatient(PRIMARY_CLINIC_ID, {
+      name: "Асель",
+      phone: "+7 707 111 22 33",
+      birthDate: "2030-01-01",
+    }),
+    /в будущем/,
+  );
+  const created = await dentalRepository.createPatient(PRIMARY_CLINIC_ID, {
+    name: "Асель",
+    phone: "+7 707 111 22 33",
+    birthDate: "1992-07-04",
+  });
+  await assert.rejects(
+    dentalRepository.updatePatient(PRIMARY_CLINIC_ID, created.id, {
+      name: "Асель Т.",
+      birthDate: "2031-02-03",
+    }),
+    /в будущем/,
+  );
+  const stored = await dentalRepository.getPatient(PRIMARY_CLINIC_ID, created.id);
+  assert.equal(stored?.birthDate, "1992-07-04");
+  assert.equal(stored?.name, "Асель", "отказ не должен сохранить карточку наполовину");
+});
+
+test("схема API называет причину отказа по дате рождения", () => {
+  const parsed = patientPatchSchema.safeParse({ birthDate: "2030-01-01" });
+  assert.equal(parsed.success, false);
+  assert.equal(
+    patientInputError(parsed.error!, "Проверьте данные пациента."),
+    "Дата рождения не может быть в будущем.",
+  );
+  assert.equal(patientPatchSchema.safeParse({ birthDate: null }).success, true);
+});
+
+test("исправленный телефон уводит записи вместе с карточкой", async () => {
+  const [service] = await dentalRepository.listServices(PRIMARY_CLINIC_ID);
+  const startsAt = new Date(Date.now() + 3 * 24 * 60 * 60_000);
+  startsAt.setUTCMinutes(0, 0, 0);
+  await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Асель",
+    patientPhone: "8 700 000 00 01",
+    serviceId: service.id,
+    startsAt: startsAt.toISOString(),
+    endsAt: new Date(startsAt.getTime() + 30 * 60_000).toISOString(),
+    staffId: null,
+    source: "admin",
+  });
+
+  const card = (await listDashboardPatients(PRIMARY_CLINIC_ID)).find(
+    (item) => item.phone === "+7 700 000 00 01",
+  );
+  assert.ok(card);
+  assert.equal(card.appointmentsCount, 1);
+
+  const stored = await ensureStoredPatient(PRIMARY_CLINIC_ID, card.id);
+  assert.ok(stored);
+  await dentalRepository.updatePatient(PRIMARY_CLINIC_ID, stored.id, {
+    phone: "+7 700 000 00 02",
+    notes: "Номер исправлен",
+  });
+
+  const after = await listDashboardPatients(PRIMARY_CLINIC_ID);
+  assert.equal(
+    after.filter((item) => item.phone === "+7 700 000 00 01").length,
+    0,
+    "старый номер не должен остаться отдельным пациентом",
+  );
+  const moved = after.find((item) => item.phone === "+7 700 000 00 02");
+  assert.equal(moved?.appointmentsCount, 1, "запись должна остаться в карточке");
+  assert.equal(moved?.notes, "Номер исправлен");
+  assert.equal(moved?.derived, false);
+
+  // Вернуть номер обратно — тоже одна карточка, а не две.
+  await dentalRepository.updatePatient(PRIMARY_CLINIC_ID, stored.id, {
+    phone: "+7 700 000 00 01",
+  });
+  const back = await listDashboardPatients(PRIMARY_CLINIC_ID);
+  assert.equal(back.filter((item) => item.phone.startsWith("+7 700 000 00 0")).length, 1);
+  assert.equal(
+    back.find((item) => item.phone === "+7 700 000 00 01")?.appointmentsCount,
+    1,
+  );
+});
+
+test("смена номера не трогает записи других пациентов", async () => {
+  const [service] = await dentalRepository.listServices(PRIMARY_CLINIC_ID);
+  const base = Date.now() + 5 * 24 * 60 * 60_000;
+  const slot = (offsetHours: number) => ({
+    startsAt: new Date(base + offsetHours * 60 * 60_000).toISOString(),
+    endsAt: new Date(base + offsetHours * 60 * 60_000 + 30 * 60_000).toISOString(),
+  });
+  await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Бекзат",
+    patientPhone: "+7 707 222 33 44",
+    serviceId: service.id,
+    ...slot(0),
+    staffId: null,
+    source: "admin",
+  });
+  const patient = await dentalRepository.createPatient(PRIMARY_CLINIC_ID, {
+    name: "Асель",
+    phone: "+7 707 111 22 33",
+  });
+  await dentalRepository.updatePatient(PRIMARY_CLINIC_ID, patient.id, {
+    phone: "+7 707 999 88 77",
+  });
+  const phones = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).map(
+    (item) => item.patientPhone,
+  );
+  assert.ok(phones.includes("+7 707 222 33 44"));
+  assert.ok(!phones.includes("+7 707 999 88 77"));
 });

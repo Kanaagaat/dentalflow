@@ -86,7 +86,9 @@ export function ScheduleScreen() {
         title="Расписание"
         description="Агент предлагает пациентам только то время, которое указано здесь."
         action={
-          <div className={styles.headerActions}>
+          <div
+            className={`${styles.headerActions} ${isDirty || isSaving ? "" : styles.saveIdle}`}
+          >
             {isDirty ? (
               <Button
                 variant="ghost"

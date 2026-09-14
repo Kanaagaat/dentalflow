@@ -13,14 +13,14 @@
  * WhatsApp-диалога, поэтому проверка идёт по нему, а не по идентификатору из
  * сообщения.
  */
-import { formatSlotLabel } from "@/lib/agent/language";
+import { formatSlotLabel, type ReplyLanguage } from "@/lib/agent/language";
 import { checkAppointmentSlot } from "@/lib/booking/slots";
 import { phoneKey } from "@/lib/data/phone";
 import { dentalRepository } from "@/lib/data/repository";
 import { serviceForStaff, staffLabel } from "@/lib/staff/roster";
 import type { Appointment } from "@/lib/domain-types";
 
-export type ChangeLanguage = "ru" | "kk";
+export type ChangeLanguage = ReplyLanguage;
 
 export interface PatientAppointmentView {
   appointmentId: string;

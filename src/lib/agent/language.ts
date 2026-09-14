@@ -40,12 +40,46 @@ export function isKazakhMessage(value: string): boolean {
   );
 }
 
+/** Язык, на котором уходит шаблонный ответ пациенту. */
+export type ReplyLanguage = "ru" | "kk" | "en";
+
+/** Настройка «Язык ответов» в админке. */
+export type AgentLanguage = ReplyLanguage | "ru_kk";
+
+/**
+ * Язык ответа без модели.
+ *
+ * Настройка клиники главнее текста сообщения — так же, как в промпте модели.
+ * Раньше шаблонные ответы смотрели только на казахские признаки в сообщении, и
+ * клиника, выбравшая English, без ключа модели получала русские ответы на
+ * английские вопросы. Определение по тексту осталось только для режима
+ * «Русский и казахский», где язык и правда выбирает пациент.
+ */
+export function resolveTemplateLanguage(
+  configured: AgentLanguage,
+  kazakhDetected: boolean,
+): ReplyLanguage {
+  if (configured === "ru_kk") return kazakhDetected ? "kk" : "ru";
+  return configured;
+}
+
+/** Текст из настроек написан кириллицей — для английского ответа он не годится. */
+export function isWrittenInCyrillic(value: string): boolean {
+  return /\p{Script=Cyrillic}/u.test(value);
+}
+
+export const REPLY_LOCALE: Record<ReplyLanguage, string> = {
+  ru: "ru-RU",
+  kk: "kk-KZ",
+  en: "en-GB",
+};
+
 export function formatSlotLabel(
   startsAt: string,
   timeZone: string,
-  language: "ru" | "kk",
+  language: ReplyLanguage,
 ): string {
-  return new Intl.DateTimeFormat(language === "kk" ? "kk-KZ" : "ru-RU", {
+  return new Intl.DateTimeFormat(REPLY_LOCALE[language], {
     timeZone,
     weekday: "short",
     day: "numeric",

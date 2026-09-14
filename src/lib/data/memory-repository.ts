@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { emptyClinicData, type ClinicData } from "@/lib/data/defaults";
 import { formatPhone, isDialablePhone, phoneKey } from "@/lib/data/phone";
+import { assertBirthDate } from "@/lib/data/birth-date";
 import { SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
 import type {
   AgentSettings,
@@ -396,6 +397,7 @@ export class MemoryDentalRepository implements DentalRepository {
     if (!isDialablePhone(input.phone)) {
       throw new Error("Номер телефона выглядит неполным");
     }
+    if (input.birthDate) assertBirthDate(input.birthDate);
     if (await this.findPatientByPhone(clinicId, input.phone)) {
       throw new Error("Пациент с таким номером уже есть");
     }
@@ -426,21 +428,39 @@ export class MemoryDentalRepository implements DentalRepository {
     );
     if (!patient) throw new Error("Пациент не найден");
 
-    if (patch.name !== undefined) {
-      const name = patch.name.trim();
-      if (!name) throw new Error("Имя не может быть пустым");
-      patient.name = name;
-    }
+    // Все проверки — до первого изменения: отказ не должен оставлять карточку
+    // наполовину сохранённой.
+    const name = patch.name?.trim();
+    if (patch.name !== undefined && !name) throw new Error("Имя не может быть пустым");
+    if (patch.birthDate) assertBirthDate(patch.birthDate);
     if (patch.phone !== undefined) {
       if (!isDialablePhone(patch.phone)) {
         throw new Error("Номер телефона выглядит неполным");
       }
-      const key = phoneKey(patch.phone);
       const duplicate = await this.findPatientByPhone(clinicId, patch.phone);
       if (duplicate && duplicate.id !== patient.id) {
         throw new Error("Пациент с таким номером уже есть");
       }
-      patient.phone = formatPhone(patch.phone);
+    }
+
+    if (name) patient.name = name;
+    if (patch.phone !== undefined) {
+      const key = phoneKey(patch.phone);
+      const phone = formatPhone(patch.phone);
+      // Записи связаны с карточкой номером. Исправленный номер без переноса
+      // записей оставил бы историю у старого — и в списке появился бы второй
+      // человек со старым телефоном и всеми приёмами.
+      if (key !== patient.phoneKey) {
+        for (const appointment of state().appointments) {
+          if (
+            appointment.clinicId === clinicId &&
+            phoneKey(appointment.patientPhone) === patient.phoneKey
+          ) {
+            appointment.patientPhone = phone;
+          }
+        }
+      }
+      patient.phone = phone;
       patient.phoneKey = key;
     }
     if (patch.birthDate !== undefined) patient.birthDate = patch.birthDate || null;

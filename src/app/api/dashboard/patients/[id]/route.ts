@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { patientPatchSchema } from "../../_schemas"
+import { patientInputError, patientPatchSchema } from "../../_schemas"
 import {
   ensureStoredPatient,
   isDerivedPatientId,
@@ -18,7 +18,10 @@ export async function PATCH(
   const { id } = await params
   const parsed = patientPatchSchema.safeParse(await request.json())
   if (!parsed.success) {
-    return NextResponse.json({ error: "Проверьте данные пациента." }, { status: 400 })
+    return NextResponse.json(
+      { error: patientInputError(parsed.error, "Проверьте данные пациента.") },
+      { status: 400 }
+    )
   }
 
   try {

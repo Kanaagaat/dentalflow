@@ -6,7 +6,11 @@ import {
   isAppointmentRescheduleIntent,
   isExplicitBookingConfirmation,
 } from "@/lib/agent/booking-dialog";
-import { formatSlotLabel, isKazakhMessage } from "@/lib/agent/language";
+import {
+  formatSlotLabel,
+  isKazakhMessage,
+  resolveTemplateLanguage,
+} from "@/lib/agent/language";
 import { buildPatientProfile } from "@/lib/agent/patient-context";
 import { matchServiceByText } from "@/lib/agent/service-match";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
@@ -62,6 +66,12 @@ function safeToolText(value: string | undefined, fallback: string, maxLength = 5
 export async function createDentalAgent(context: AgentContext) {
   const clinic = await dentalRepository.getClinic(context.clinicId);
   const settings = await dentalRepository.getAgentSettings(context.clinicId);
+  // Подписи времени и цен в ответах инструментов — на языке ответа, как велит
+  // настройка клиники: модель пересказывает их пациенту почти дословно.
+  const replyLanguage = resolveTemplateLanguage(
+    settings.language,
+    isKazakhMessage(context.latestMessage),
+  );
   // Состав врачей нужен уже при сборке промпта: агент должен знать, есть ли в
   // клинике выбор врача, до первого вызова инструмента.
   const roster = (await dentalRepository.listStaff(context.clinicId)).filter(
@@ -75,7 +85,7 @@ export async function createDentalAgent(context: AgentContext) {
     patientPhone: context.patientPhone,
     patientName: context.patientName,
     timeZone: clinic.timezone,
-    language: isKazakhMessage(context.latestMessage) ? "kk" : "ru",
+    language: replyLanguage === "kk" ? "kk" : "ru",
     staff: roster,
   });
   const setIntent = (intent: string) =>
@@ -90,10 +100,7 @@ export async function createDentalAgent(context: AgentContext) {
     servicePriceVariants(service, roster, clinic.pricingMode).map((variant) => ({
       staffId: variant.staffId,
       staff: safeToolText(variant.label, "Врач клиники", 120),
-      price: formatPrice(
-        variant.service,
-        isKazakhMessage(context.latestMessage) ? "kk" : "ru",
-      ),
+      price: formatPrice(variant.service, replyLanguage),
     }));
 
   const { instructions, speakable } = buildDentalAgentPrompt({
@@ -166,7 +173,7 @@ export async function createDentalAgent(context: AgentContext) {
                 id: item.id,
                 name: safeToolText(item.name, "Стоматологическая услуга", 120),
                 description: safeToolText(item.description, "", 500),
-                price: formatPrice(item, isKazakhMessage(context.latestMessage) ? "kk" : "ru"),
+                price: formatPrice(item, replyLanguage),
                 // Заполняется, только когда цена зависит от врача. Пустое поле —
                 // цена одна, и перечислять фамилии пациенту незачем.
                 priceByStaff: priceVariants(item),
@@ -203,10 +210,7 @@ export async function createDentalAgent(context: AgentContext) {
             available: service.isActive,
             description: safeToolText(service.description, "", 500),
             internalGuidance: notes.text.trim() ? notes.text.slice(0, 2_000) : undefined,
-            price: formatPrice(
-              service,
-              isKazakhMessage(context.latestMessage) ? "kk" : "ru",
-            ),
+            price: formatPrice(service, replyLanguage),
             priceByStaff: priceVariants(service),
             providers: staffForService(roster, service.id).map((item) => ({
               staffId: item.id,
@@ -264,7 +268,6 @@ export async function createDentalAgent(context: AgentContext) {
           if (staffId && !chosen) {
             return { ok: false, reason: "Такой врач сейчас не принимает" };
           }
-          const usesKazakh = isKazakhMessage(context.latestMessage);
           const exactMinute = preferredTime
             ? preferredTime.split(":").map(Number).reduce((hour, minute) => hour * 60 + minute)
             : null;
@@ -292,11 +295,7 @@ export async function createDentalAgent(context: AgentContext) {
           )).map((slot) => ({
             ...slot,
             label: slotLabelWithStaff(
-              formatSlotLabel(
-                slot.startsAt,
-                clinic.timezone,
-                usesKazakh ? "kk" : "ru",
-              ),
+              formatSlotLabel(slot.startsAt, clinic.timezone, replyLanguage),
               slot.staffName,
               roster.length,
             ),
@@ -463,7 +462,7 @@ export async function createDentalAgent(context: AgentContext) {
           const appointments = await listPatientAppointments(
             context.clinicId,
             context.patientPhone,
-            isKazakhMessage(context.latestMessage) ? "kk" : "ru",
+            replyLanguage,
           );
           await setIntent(appointments.length ? "Свои записи" : "Записей нет");
           return { appointments };
@@ -493,7 +492,7 @@ export async function createDentalAgent(context: AgentContext) {
             clinicId: context.clinicId,
             patientPhone: context.patientPhone,
             appointmentId,
-            language: isKazakhMessage(context.latestMessage) ? "kk" : "ru",
+            language: replyLanguage,
           });
           if (!result.ok) return result;
           await dentalRepository.clearBookingDraft(context.clinicId, context.conversationId);
@@ -535,7 +534,7 @@ export async function createDentalAgent(context: AgentContext) {
             // Врач берётся из предложенного слота: расписание уже проверило,
             // что он принимает в это время и ведёт эту услугу.
             staffId: offered.staffId ?? null,
-            language: isKazakhMessage(context.latestMessage) ? "kk" : "ru",
+            language: replyLanguage,
           });
           if (!result.ok) return result;
           await dentalRepository.clearBookingDraft(context.clinicId, context.conversationId);

@@ -56,6 +56,11 @@ const HUMAN_REQUEST_PATTERNS = [
   // сюда как «администратор».
   /(?:администратор\p{L}*|оператор\p{L}*|адам\p{L}*)\s+(?:сойлес\p{L}*|байланыс\p{L}*|кос\p{L}*|шакыр\p{L}*)/u,
   /^(?:адам|администратор|оператор)[.!?]?$/u,
+  // Английские — для клиник с языком English: без них просьба позвать человека
+  // уходила в обычный шаблонный ответ.
+  /(?:talk|speak|chat)\s+(?:to|with)\s+(?:a\s+|an\s+|the\s+)?(?:real\s+|live\s+)?(?:human|person|administrator|admin|operator|manager|someone)/u,
+  /(?:need|want|get\s+me|call)\s+(?:a\s+|an\s+|the\s+)?(?:real\s+|live\s+)?(?:human|person|administrator|admin|operator|manager)/u,
+  /^(?:human|operator|administrator|admin)[.!?]?$/u,
 ];
 
 /**
@@ -80,6 +85,8 @@ const DISTRESS_PATTERNS = [
   /(?:олип\s+бара|олгели\s+жатырмын)/u,
   /жагдайым\s+(?:оте\s+)?нашар/u,
   /(?:комектес\p{L}*|комек)\s+(?:тезирек|шугыл)/u,
+  /(?:unbearable|excruciating)\s+(?:tooth\s*)?pain|pain\s+is\s+unbearable|can'?t\s+(?:stand|bear)\s+(?:the\s+|this\s+)?pain/u,
+  /(?:^|\s)(?:i(?:'?m|\s+am)\s+dying|call\s+an\s+ambulance|help\s+(?:me\s+)?(?:urgently|asap))(?=\s|[!?.,]|$)/u,
 ];
 
 /**
@@ -98,13 +105,19 @@ const RED_FLAG_PATTERNS = [
   /(?:выбил\p{L}*|сломал\p{L}*|вылетел\p{L}*)\s+(?:себе\s+)?(?:зуб\p{L}*|челюст\p{L}*)/u,
   /удар\p{L}*\s+(?:по\s+)?(?:зуб\p{L}*|челюст\p{L}*|лиц\p{L}*)/u,
   /(?:теря\p{L}*\s+сознание|обморок|потерял\p{L}*\s+сознание)/u,
+  /(?:can'?t|cannot|hard\s+to|trouble)\s+breath\p{L}*/u,
+  /(?:heavy\s+bleeding|bleeding\s+(?:won'?t|doesn'?t|does\s+not|will\s+not)\s+stop)/u,
+  /(?:abscess|pus)(?=\s|[!?.,]|$)/u,
+  /(?:high\s+)?(?:fever|temperature\s+(?:of\s+)?(?:38|39|40))/u,
+  /(?:knocked\s+out|broke|broken)\s+(?:a\s+|my\s+)?(?:tooth|teeth|jaw)/u,
+  /(?:fainted|passed\s+out|lost\s+consciousness)/u,
 ];
 
 /** Отёк считается красным флагом только вместе с лицом, щекой или десной. */
 const SWELLING_PATTERN =
-  /(?:опух\p{L}*|распух\p{L}*|отек\p{L}*|раздул\p{L}*|исип\s+кет\p{L}*|исип\s+калд\p{L}*)/u;
+  /(?:опух\p{L}*|распух\p{L}*|отек\p{L}*|раздул\p{L}*|исип\s+кет\p{L}*|исип\s+калд\p{L}*|swell\p{L}*|swollen)/u;
 const FACE_PATTERN =
-  /(?:щек\p{L}*|лиц\p{L}*|десн\p{L}*|глаз\p{L}*|ше[яю]|горло|губ\p{L}*|бет\p{L}*|иек\p{L}*)/u;
+  /(?:щек\p{L}*|лиц\p{L}*|десн\p{L}*|глаз\p{L}*|ше[яю]|горло|губ\p{L}*|бет\p{L}*|иек\p{L}*|face|cheek|gum|eye|neck|throat|lip|jaw)/u;
 
 function normalize(message: string): string {
   return normalizePatientMessage(message).canonical;

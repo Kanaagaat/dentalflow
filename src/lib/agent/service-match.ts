@@ -30,7 +30,40 @@ const ANATOMY_WORDS = new Set([
 
 /** Услуга-осмотр: то, на что записывают, когда диагноза ещё нет. */
 const CONSULTATION_PATTERN =
-  /(?:консультац|осмотр|диагностик|первичн|прием врача|приём врача|кенес|тексер|карау)/u;
+  /(?:консультац|осмотр|диагностик|первичн|прием врача|приём врача|кенес|тексер|карау|consult|check-?up|examination)/u;
+
+/**
+ * Английские названия процедур — русскими словами каталога.
+ *
+ * Каталог клиники заведён по-русски, и без этой таблицы клиника с языком
+ * English не узнавала услугу ни в одном вопросе пациента: «how much is a
+ * consultation?» уходило в «не понял запрос», хотя консультация в каталоге
+ * есть. Слова подставляются рядом с текстом, а не вместо него, поэтому
+ * совпадение по самому английскому названию услуги тоже остаётся.
+ */
+const ENGLISH_CONSULTATION = /\b(?:consult\p{L}*|check-?ups?|examination|exam)\b/u;
+
+const ENGLISH_SERVICE_WORDS: Array<[RegExp, string]> = [
+  [ENGLISH_CONSULTATION, "консультация осмотр"],
+  [/\b(?:cavit\p{L}*|caries|decay|filling\p{L}*)\b/u, "кариес пломба лечение кариеса"],
+  [/\b(?:extract\p{L}*|remov\p{L}*\s+(?:a\s+|the\s+|my\s+)?tooth|pull\p{L}*\s+(?:a\s+|the\s+|my\s+)?tooth)\b/u, "удаление"],
+  [/\bbraces\b/u, "брекеты"],
+  [/\b(?:clean\p{L}*|hygiene)\b/u, "чистка"],
+  [/\bwhiten\p{L}*\b/u, "отбеливание"],
+  [/\bimplant\p{L}*\b/u, "имплант"],
+  [/\bcrowns?\b/u, "коронка"],
+  [/\bveneers?\b/u, "виниры"],
+  [/\b(?:denture\p{L}*|prosthe\p{L}*)\b/u, "протез"],
+  [/\broot\s+canal\b/u, "каналы пульпит"],
+];
+
+/** Русские слова каталога для английского сообщения; пусто для остальных. */
+export function englishServiceHints(message: string): string {
+  const lowered = message.toLowerCase();
+  return ENGLISH_SERVICE_WORDS.filter(([pattern]) => pattern.test(lowered))
+    .map(([, words]) => words)
+    .join(" ");
+}
 
 function aliasKeys(service: DentalService): string[] {
   return [service.name, ...service.aliases]
@@ -52,7 +85,11 @@ export function matchServiceByText(
   services: DentalService[],
 ): DentalService | undefined {
   const vocabulary = services.flatMap((service) => [service.name, ...service.aliases]);
-  const normalized = normalizePatientMessage(message, vocabulary).canonical;
+  const hints = englishServiceHints(message);
+  const normalized = normalizePatientMessage(
+    hints ? `${message} ${hints}` : message,
+    vocabulary,
+  ).canonical;
 
   let best: DentalService | undefined;
   let bestLength = 0;
@@ -62,6 +99,12 @@ export function matchServiceByText(
       best = service;
       bestLength = alias.length;
     }
+  }
+  // Осмотр в каталоге может называться как угодно («Первичный приём»), и слов
+  // из таблицы выше в его названии не будет. Английскую просьбу о консультации
+  // это не должно терять.
+  if (!best && ENGLISH_CONSULTATION.test(message.toLowerCase())) {
+    return findConsultationService(services);
   }
   return best;
 }
