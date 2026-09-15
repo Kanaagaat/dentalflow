@@ -46,6 +46,12 @@
   border-color: #9aaba7;
 }
 
+/* Поле с отказом обводится красным, но объяснение всегда идёт словами рядом:
+   одной рамки не хватает ни дальтонику, ни скринридеру. */
+.control[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
 .control:disabled {
   background-color: var(--color-surface-muted);
   color: var(--color-text-muted);

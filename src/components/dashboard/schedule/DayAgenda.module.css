@@ -1,0 +1,219 @@
+.agenda {
+  height: 100%;
+  overflow-y: auto;
+  /* Нижний отступ равен высоте FAB со строкой статистики: последняя карточка
+     дня не должна прятаться под кнопкой «Новая запись». */
+  padding: var(--space-3) var(--space-3) 104px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.empty {
+  padding: var(--space-6) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: 15px;
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.rows {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: var(--space-2);
+}
+
+/*
+ * Карточка приёма одинаковой высоты независимо от длительности: получасовой
+ * приём в сетке превращался в полоску, где имя не помещалось. Плотность здесь
+ * задаёт не время, а содержимое.
+ */
+.card {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: var(--space-3);
+  width: 100%;
+  padding: 10px var(--space-4) 10px 11px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--status-color, var(--color-border-strong));
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    box-shadow 140ms ease-out,
+    transform 120ms ease-out;
+}
+
+.card:active {
+  transform: scale(0.995);
+}
+
+.cardSelected {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent-soft);
+}
+
+.status_confirmed {
+  --status-color: var(--color-success);
+  --status-soft: var(--color-success-soft);
+  --status-border: #c3e0ce;
+}
+
+.status_pending {
+  --status-color: var(--color-warning);
+  --status-soft: var(--color-warning-soft);
+  --status-border: #e8d2a8;
+}
+
+.status_completed {
+  --status-color: var(--color-info);
+  --status-soft: var(--color-info-soft);
+  --status-border: #c3d4ee;
+}
+
+.status_cancelled {
+  --status-color: var(--color-danger);
+  --status-soft: var(--color-danger-soft);
+  --status-border: #eecac7;
+}
+
+.status_cancelled .patient {
+  text-decoration: line-through;
+}
+
+.when {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+
+.time {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.duration {
+  color: var(--color-text-subtle);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.patient {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.service {
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--status-border, var(--color-border));
+  border-radius: 999px;
+  background: var(--status-soft, var(--color-surface-muted));
+  color: var(--status-color, var(--color-text-muted));
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.doctor {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+/* Свободное окно — цель для тапа, а не пустое место между карточками. */
+.free {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: 0 var(--space-4);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.free:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.freeTime {
+  font-variant-numeric: tabular-nums;
+}
+
+.break {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-1);
+  color: var(--color-text-subtle);
+  font-size: 13px;
+}
+
+.breakTime {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.breakLine {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--color-border);
+}
+
+@media (min-width: 760px) {
+  .agenda {
+    padding: var(--space-4);
+  }
+
+  .rows {
+    max-width: 720px;
+  }
+}

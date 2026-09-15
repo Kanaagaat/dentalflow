@@ -7,6 +7,8 @@ interface PanelProps {
   action?: ReactNode
   headingId?: string
   bleed?: boolean
+  /** Шапка прилипает к верху окна: нужна там, где она содержит поиск. */
+  stickyHeader?: boolean
   children: ReactNode
 }
 
@@ -16,11 +18,12 @@ export function Panel({
   action,
   headingId,
   bleed = false,
+  stickyHeader = false,
   children,
 }: PanelProps) {
   return (
     <section className={styles.panel} aria-labelledby={headingId}>
-      <div className={styles.header}>
+      <div className={stickyHeader ? styles.headerSticky : styles.header}>
         <div className={styles.heading}>
           <h2 className={styles.title} id={headingId}>
             {title}

@@ -61,6 +61,14 @@
     max(var(--space-4), env(safe-area-inset-left));
 }
 
+/* Без панели запас в 60 px внизу становится пустым полем: экран во весь
+   телефон должен доходить до нижнего края. */
+@media (max-width: 1023px) {
+  :global(body[data-tab-bar="hidden"]) .main {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
 @media (min-width: 1024px) {
   .shell {
     display: grid;

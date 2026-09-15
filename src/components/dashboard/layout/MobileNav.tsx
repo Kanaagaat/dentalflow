@@ -30,12 +30,15 @@ export function MobileNav({
   isActive,
   agentMode,
   userEmail,
+  isHidden = false,
   onLogout,
 }: {
   items: readonly NavItem[]
   isActive: (item: NavItem) => boolean
   agentMode: string | null
   userEmail: string
+  /** Подстраница во весь экран: панель уступает место своему действию. */
+  isHidden?: boolean
   onLogout: () => void
 }) {
   const sheetRef = useRef<HTMLDialogElement>(null)
@@ -53,6 +56,8 @@ export function MobileNav({
   function closeSheet() {
     sheetRef.current?.close()
   }
+
+  if (isHidden) return null
 
   return (
     <>

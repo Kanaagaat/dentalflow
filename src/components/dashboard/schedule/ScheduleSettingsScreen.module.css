@@ -1,0 +1,171 @@
+.screen {
+  /* Высота полосы сохранения: последняя панель не уезжает под неё. */
+  padding-bottom: calc(73px + env(safe-area-inset-bottom));
+}
+
+.header {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: start;
+  min-height: var(--tap-target);
+  margin-left: calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--color-accent-strong);
+  background: var(--color-surface-muted);
+}
+
+.title {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.description {
+  max-width: 68ch;
+  color: var(--color-text-muted);
+  font-size: 15px;
+}
+
+.page {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+  width: 100%;
+  max-width: 1560px;
+}
+
+.saveBar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 73px;
+  padding: var(--space-3) max(var(--space-4), env(safe-area-inset-right))
+    calc(var(--space-3) + env(safe-area-inset-bottom))
+    max(var(--space-4), env(safe-area-inset-left));
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: 0 -2px 10px rgba(20, 33, 30, 0.06);
+}
+
+.saveStatus {
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.saveActions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.exceptionForm {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.exceptionSubmit {
+  display: flex;
+  align-items: end;
+}
+
+.exceptionSubmit > button {
+  width: 100%;
+}
+
+.formError {
+  padding-top: var(--space-3);
+}
+
+.exceptionList {
+  padding-top: var(--space-2);
+}
+
+.exceptionRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.exceptionRow:last-child {
+  border-bottom: none;
+}
+
+.exceptionMain {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.exceptionDate {
+  font-weight: 500;
+}
+
+.exceptionMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exceptionTime {
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exceptionReason {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+@media (min-width: 700px) {
+  .exceptionForm {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+
+  .exceptionSubmit > button {
+    width: auto;
+  }
+}
+
+/* Слева боковое меню — полоса сохранения не должна ложиться поверх него. */
+@media (min-width: 1024px) {
+  .saveBar {
+    left: 248px;
+  }
+}
+
+@media (min-width: 1400px) {
+  .exceptionForm {
+    grid-template-columns: 160px 220px repeat(2, 120px) minmax(180px, 1fr) auto;
+  }
+}

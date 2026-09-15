@@ -1,11 +1,6 @@
 "use client"
 
-import type {
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
-} from "react"
+import type { ComponentPropsWithRef, ReactNode } from "react"
 import styles from "./Field.module.css"
 
 export function Field({
@@ -47,10 +42,12 @@ export function Field({
   )
 }
 
+// ComponentPropsWithRef, а не InputHTMLAttributes: полю иногда нужен ref —
+// например, чтобы форма записи перевела фокус на врача из объяснения конфликта.
 export function TextInput({
   className,
   ...rest
-}: InputHTMLAttributes<HTMLInputElement>) {
+}: ComponentPropsWithRef<"input">) {
   return (
     <input className={[styles.control, className].filter(Boolean).join(" ")} {...rest} />
   )
@@ -60,7 +57,7 @@ export function Select({
   className,
   children,
   ...rest
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+}: ComponentPropsWithRef<"select">) {
   return (
     <select
       className={[styles.control, styles.select, className].filter(Boolean).join(" ")}
@@ -74,7 +71,7 @@ export function Select({
 export function TextArea({
   className,
   ...rest
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+}: ComponentPropsWithRef<"textarea">) {
   return (
     <textarea
       className={[styles.control, styles.textarea, className].filter(Boolean).join(" ")}

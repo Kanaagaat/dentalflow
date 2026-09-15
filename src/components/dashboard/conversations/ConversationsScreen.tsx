@@ -27,6 +27,7 @@ import type {
   ConversationSummary,
   Message,
   MessageDeliveryStatus,
+  Overview,
 } from "@/lib/types"
 import { PageHeader } from "../layout/PageHeader"
 import { Button } from "../ui/Button"
@@ -45,6 +46,7 @@ import {
   MESSAGE_SENDER_LABEL,
 } from "../labels"
 import { formatRelativeTime, formatTime, formatWaiting } from "../format"
+import { useFullScreenChrome } from "../layout/useFullScreenChrome"
 import styles from "./ConversationsScreen.module.css"
 
 const LIST_REFRESH_MS = 15_000
@@ -73,10 +75,28 @@ export function ConversationsScreen({
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const statusParam = searchParams.get("status") ?? "all"
-  const status = CONVERSATION_FILTERS.some((item) => item.value === statusParam)
-    ? (statusParam as ConversationStatus | "all")
-    : "all"
+  // Счётчики берём из сводки: список приходит уже отфильтрованным по статусу и
+  // сам сказать, сколько диалогов в остальных, не может.
+  const overview = useAsyncData<Overview>("/api/dashboard/overview", LIST_REFRESH_MS)
+  const counts: Partial<Record<ConversationStatus | "all", number>> = {
+    needs_human: overview.data?.handoffQueueCount,
+    new: overview.data?.newConversationsCount,
+    lost: overview.data?.lostConversationsCount,
+  }
+
+  const statusParam = searchParams.get("status")
+  /**
+   * Без явного фильтра экран открывается на очереди «ждут человека», когда она
+   * не пуста: ради неё сюда и заходят, а в общем списке эти диалоги теряются
+   * между завершёнными. Как только администратор выбрал фильтр сам, выбор
+   * живёт в адресе и подстановка больше не срабатывает.
+   */
+  const status: ConversationStatus | "all" =
+    statusParam && CONVERSATION_FILTERS.some((item) => item.value === statusParam)
+      ? (statusParam as ConversationStatus | "all")
+      : (overview.data?.handoffQueueCount ?? 0) > 0
+        ? "needs_human"
+        : "all"
   const selectedId = searchParams.get("id")
 
   const [query, setQuery] = useState("")
@@ -101,7 +121,9 @@ export function ConversationsScreen({
   function navigate(next: { status?: string; id?: string | null }) {
     const params = new URLSearchParams()
     const nextStatus = next.status ?? status
-    if (nextStatus !== "all") params.set("status", nextStatus)
+    // «Все» тоже пишется в адрес: иначе подстановка очереди вернула бы фильтр
+    // «ждут человека» сразу после того, как его сняли.
+    params.set("status", nextStatus)
 
     const nextId = next.id === undefined ? selectedId : next.id
     if (nextId) params.set("id", nextId)
@@ -204,6 +226,9 @@ export function ConversationsScreen({
               onClick={() => navigate({ status: item.value, id: null })}
             >
               {item.label}
+              {counts[item.value] ? (
+                <span className={styles.chipCount}>{counts[item.value]}</span>
+              ) : null}
             </button>
           ))}
         </div>
@@ -384,7 +409,12 @@ function ConversationThread({
   onRelease: () => void
 }) {
   const isHumanActive = conversation.status === "human_active"
+  const needsHuman = !isHumanActive && Boolean(conversation.handoffReason)
   const messagesRef = useRef<HTMLOListElement>(null)
+
+  // Открытая переписка занимает телефон целиком: под полем ответа таб-бар
+  // перекрывал бы кнопку отправки, а вернуться к списку можно кнопкой в шапке.
+  useFullScreenChrome(true)
   const isAtBottomRef = useRef(true)
 
   // Лента переписки прокручивается внутри себя. Без этого свежий ответ и его
@@ -421,29 +451,69 @@ function ConversationThread({
           </a>
         </div>
 
-        <StatusBadge
-          tone={CONVERSATION_STATUS_TONE[conversation.status]}
-          icon={STATUS_ICON[conversation.status]}
-        >
-          {CONVERSATION_STATUS_LABEL[conversation.status]}
-        </StatusBadge>
+        {/*
+          На телефоне статус стоит строкой ниже — вместе с кнопкой, которая его
+          меняет. Бейдж здесь остаётся для широкого экрана, где полоса состояния
+          и шапка видны одновременно и не спорят за место.
+        */}
+        <span className={styles.hiddenOnMobile}>
+          <StatusBadge
+            tone={CONVERSATION_STATUS_TONE[conversation.status]}
+            icon={STATUS_ICON[conversation.status]}
+          >
+            {CONVERSATION_STATUS_LABEL[conversation.status]}
+          </StatusBadge>
+        </span>
       </header>
 
-      {conversation.handoffReason ? (
-        <div className={styles.handoff}>
+      {/*
+        Причина передачи и кнопка «Взять» — одна строка, а не две.
+        Отдельная строка действий под перепиской стоила 61 px и разводила
+        причину и ответ на неё по разным концам экрана; здесь администратор
+        читает «ждёт 42 минуты» и тут же берёт диалог.
+      */}
+      <div className={needsHuman ? styles.handoffUrgent : styles.handoff}>
+        {needsHuman ? (
           <TriangleAlert className={styles.handoffIcon} size={18} aria-hidden="true" />
-          <div>
-            <p className={styles.handoffTitle}>
-              {HANDOFF_REASON_LABEL[conversation.handoffReason]}
-            </p>
-            {conversation.waitingMinutes !== null ? (
-              <p className={styles.handoffMeta}>
-                Пациент ждет ответа {formatWaiting(conversation.waitingMinutes)}.
-              </p>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+        ) : null}
+        <p className={styles.handoffTitle}>
+          {isHumanActive ? (
+            <>
+              <strong>Ведёте вы.</strong> Агент не отвечает.
+            </>
+          ) : conversation.handoffReason ? (
+            <>
+              <strong>Нужен человек:</strong>{" "}
+              {HANDOFF_REASON_LABEL[conversation.handoffReason].toLowerCase()}
+              {conversation.waitingMinutes !== null
+                ? ` · ждёт ${formatWaiting(conversation.waitingMinutes)}`
+                : ""}
+            </>
+          ) : (
+            <>Отвечает агент — можно вмешаться в любой момент.</>
+          )}
+        </p>
+        {isHumanActive ? (
+          <Button
+            className={styles.handoffAction}
+            onClick={onRelease}
+            isBusy={isActing}
+            title="Агент снова начнёт отвечать автоматически."
+          >
+            {isActing ? "Возвращаем…" : "Вернуть агенту"}
+          </Button>
+        ) : (
+          <Button
+            className={styles.handoffAction}
+            onClick={onTake}
+            isBusy={isActing}
+            aria-label="Взять диалог"
+            title="Автоответы остановятся, вы отвечаете в WhatsApp сами."
+          >
+            {isActing ? "Берем…" : "Взять"}
+          </Button>
+        )}
+      </div>
 
       <ol
         className={styles.messages}
@@ -498,23 +568,6 @@ function ConversationThread({
             </p>
           </div>
         </div> : null}
-
-        <div className={styles.threadActions}>
-          {isHumanActive ? (
-            <Button onClick={onRelease} isBusy={isActing}>
-              {isActing ? "Возвращаем…" : "Вернуть агенту"}
-            </Button>
-          ) : (
-            <Button onClick={onTake} isBusy={isActing}>
-              {isActing ? "Берем…" : "Взять диалог"}
-            </Button>
-          )}
-          <p className={styles.actionHint}>
-            {isHumanActive
-              ? "Агент снова начнет отвечать автоматически."
-              : "Автоответы остановятся, вы отвечаете в WhatsApp сами."}
-          </p>
-        </div>
       </footer>
     </div>
   )

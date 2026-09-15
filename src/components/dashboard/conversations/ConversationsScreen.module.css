@@ -12,6 +12,8 @@
 
 .chip,
 .chipActive {
+  display: inline-flex;
+  align-items: center;
   min-height: var(--tap-target);
   padding: 0 var(--space-4);
   border: 1px solid var(--color-border-strong);
@@ -200,28 +202,45 @@
   text-decoration: underline;
 }
 
-.handoff {
+/*
+ * Полоса состояния диалога: причина передачи и действие в одной строке.
+ * Спокойный вид — пока отвечает агент или диалог уже ведёт администратор;
+ * песочный — когда пациент ждёт человека.
+ */
+.handoff,
+.handoffUrgent {
   display: flex;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background-color: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.handoffUrgent {
   background-color: var(--color-warning-soft);
-  border-bottom: 1px solid #e8d2a8;
+  border-bottom-color: #e8d2a8;
 }
 
 .handoffIcon {
   flex: none;
-  margin-top: 2px;
   color: var(--color-warning);
 }
 
 .handoffTitle {
-  font-weight: 500;
-  font-size: 15px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.3;
+  text-wrap: pretty;
 }
 
-.handoffMeta {
-  color: var(--color-text-muted);
-  font-size: 14px;
+.handoffTitle strong {
+  font-weight: 600;
+}
+
+.handoffAction {
+  flex: none;
 }
 
 .messages {
@@ -307,18 +326,6 @@
   padding: var(--space-4);
   border-top: 1px solid var(--color-border);
   background-color: var(--color-surface);
-}
-
-.threadActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.actionHint {
-  color: var(--color-text-muted);
-  font-size: 14px;
 }
 
 .delivery {
@@ -419,4 +426,25 @@
 .exportLink:hover {
   color: var(--color-text);
   background: var(--color-surface-muted);
+}
+
+/* Число прямо в чипе: «Ждут человека 3» отвечает на вопрос до нажатия. */
+.chipCount {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chipActive .chipCount {
+  background: rgba(255, 255, 255, 0.24);
+  color: inherit;
 }

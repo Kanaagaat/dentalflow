@@ -67,6 +67,18 @@ export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
   completed: "Завершена",
 }
 
+/**
+ * Короткие подписи для карточки в сетке дня: колонка врача — 200 px, и
+ * «Ждет подтверждения» в ней обрезается на середине слова. Полные подписи
+ * остаются в шторке деталей, где места хватает.
+ */
+export const APPOINTMENT_STATUS_SHORT: Record<AppointmentStatus, string> = {
+  confirmed: "Подтверждена",
+  pending: "Ждет подтв.",
+  cancelled: "Отменена",
+  completed: "Завершена",
+}
+
 export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, Tone> = {
   confirmed: "success",
   pending: "warning",
@@ -144,8 +156,10 @@ export const CONVERSATION_FILTERS: ReadonlyArray<{
   value: ConversationStatus | "all"
   label: string
 }> = [
-  { value: "all", label: "Все" },
+  // «Ждут человека» стоит первым: это единственный фильтр, который означает,
+  // что кто-то сейчас ждёт ответа. Остальные — способ посмотреть историю.
   { value: "needs_human", label: "Ждут человека" },
+  { value: "all", label: "Все" },
   { value: "new", label: "Новые" },
   { value: "agent_active", label: "У агента" },
   { value: "human_active", label: "У администратора" },

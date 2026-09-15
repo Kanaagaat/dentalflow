@@ -295,7 +295,38 @@ export interface SlotCheckInput {
   ignoreAppointmentId?: string | null;
 }
 
-export type SlotCheck = { ok: true } | { ok: false; reason: string };
+/**
+ * Разбор отказа для формы «Новая запись».
+ *
+ * Администратору мало слова «занято»: он держит трубку и должен сказать
+ * пациенту, чьё это время, когда оно освободится и что предложить взамен.
+ * Поэтому отказ возвращает не только фразу, но и её части — экран собирает из
+ * них объяснение и кнопки со свободным временем.
+ */
+export type SlotConflict =
+  | {
+      kind: "busy";
+      /** Время, которое выбрал администратор, в часах клиники. */
+      at: string;
+      /** Когда чужой приём заканчивается — ближайшее время, которое можно занять. */
+      until: string;
+      /** Пустое имя приходит из песочницы: там чужие записи обезличены. */
+      patientName: string;
+      staffName: string | null;
+    }
+  | { kind: "break"; start: string; end: string }
+  | { kind: "blocked"; start: string; end: string; reason: string | null }
+  | { kind: "closed"; reason: string | null }
+  | {
+      kind: "off_hours";
+      staffName: string | null;
+      workingStart: string | null;
+      workingEnd: string | null;
+    };
+
+export type SlotCheck =
+  | { ok: true }
+  | { ok: false; reason: string; conflict?: SlotConflict };
 
 export async function checkAppointmentSlot(
   clinicId: string,
@@ -362,6 +393,7 @@ export async function checkAppointmentSlot(
       reason: closed.reason
         ? `В этот день клиника не принимает: ${closed.reason}.`
         : "В этот день клиника не принимает.",
+      conflict: { kind: "closed", reason: closed.reason || null },
     };
   }
 
@@ -402,6 +434,12 @@ export async function checkAppointmentSlot(
       reason: provider
         ? `${staffLabel(provider)} в это время не принимает.${working}`
         : `Клиника в это время не работает.${working}`,
+      conflict: {
+        kind: "off_hours",
+        staffName: provider ? staffLabel(provider) : null,
+        workingStart: rule?.enabled ? rule.startTime : null,
+        workingEnd: rule?.enabled ? rule.endTime : null,
+      },
     };
   }
 
@@ -415,6 +453,7 @@ export async function checkAppointmentSlot(
     return {
       ok: false,
       reason: `Приём попадает на перерыв ${rule.breakStart}–${rule.breakEnd}.`,
+      conflict: { kind: "break", start: rule.breakStart, end: rule.breakEnd },
     };
   }
 
@@ -428,6 +467,12 @@ export async function checkAppointmentSlot(
       reason: blocked.reason
         ? `Время закрыто: ${blocked.reason}.`
         : `Время закрыто с ${blocked.startTime} до ${blocked.endTime}.`,
+      conflict: {
+        kind: "blocked",
+        start: blocked.startTime ?? "",
+        end: blocked.endTime ?? "",
+        reason: blocked.reason || null,
+      },
     };
   }
 
@@ -442,12 +487,24 @@ export async function checkAppointmentSlot(
   });
   const conflict = busy.find((item) => overlaps(start, end, item.startsAt, item.endsAt));
   if (conflict) {
-    const at = new Intl.DateTimeFormat("ru-RU", {
+    const clock = new Intl.DateTimeFormat("ru-RU", {
       timeZone: clinic.timezone,
       hour: "2-digit",
       minute: "2-digit",
-    }).format(new Date(conflict.startsAt));
-    return { ok: false, reason: `Это время уже занято: приём в ${at}.` };
+    });
+    const at = clock.format(new Date(conflict.startsAt));
+    const until = clock.format(new Date(conflict.endsAt));
+    return {
+      ok: false,
+      reason: `Это время уже занято: приём в ${at}.`,
+      conflict: {
+        kind: "busy",
+        at: clock.format(start),
+        until,
+        patientName: conflict.patientName,
+        staffName: provider ? staffLabel(provider) : null,
+      },
+    };
   }
 
   return { ok: true };

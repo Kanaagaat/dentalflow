@@ -22,18 +22,29 @@ export default async function LoginPage({
 
   return (
     <main className={styles.screen}>
-      <div className={styles.card}>
-        <h1 className={styles.brand}>DentalFlow</h1>
-        <p className={styles.hint}>Панель управления WhatsApp-агентом клиники.</p>
+      <div className={styles.panel}>
+        <div className={styles.brand}>
+          <h1 className={styles.brandName}>DentalFlow</h1>
+          <p className={styles.brandLine}>
+            Панель управления WhatsApp-агентом клиники.
+          </p>
+        </div>
 
-        <LoginForm next={target} />
+        <div className={styles.card}>
+          <LoginForm next={target} />
+        </div>
 
         {noAccounts ? (
-          <p className={styles.setup}>
+          <p className={styles.note}>
             Учётных записей ещё нет. Создайте первую командой{" "}
             <code>npm run admin:create</code> на сервере с доступом к базе.
           </p>
-        ) : null}
+        ) : (
+          <p className={styles.note}>
+            Забыли пароль — напишите владельцу клиники: сброс делается командой{" "}
+            <code>npm run admin:password</code> на сервере.
+          </p>
+        )}
       </div>
     </main>
   );

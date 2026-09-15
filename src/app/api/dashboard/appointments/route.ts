@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { listDashboardAppointments, loadAppointmentLookup, mapCoreAppointment } from "@/lib/dashboard-view";
 import { dentalRepository } from "@/lib/data/repository";
-import { checkAppointmentSlot, clinicDateTime } from "@/lib/booking/slots";
+import {
+  checkAppointmentSlot,
+  clinicDateTime,
+  listAvailableSlots,
+} from "@/lib/booking/slots";
 import { isDialablePhone, phoneKey } from "@/lib/data/phone";
-import { serviceForStaff } from "@/lib/staff/roster";
+import { serviceForStaff, staffForService, staffLabel } from "@/lib/staff/roster";
 import { appointmentInputSchema } from "../_schemas";
 import { requireSession } from "@/lib/auth/guard"
 
@@ -91,7 +95,46 @@ export async function POST(request: Request) {
     endsAt: endsAt.toISOString(),
   });
   if (!check.ok) {
-    return NextResponse.json({ error: check.reason }, { status: 409 });
+    // Отказ без альтернативы заставляет администратора угадывать время, пока
+    // пациент ждёт на линии: вместе с причиной отдаём ближайшие свободные окна
+    // того же дня — их администратор предлагает одним нажатием.
+    const sameDay = await listAvailableSlots(clinicId, durationMinutes, 6, input.date, {
+      serviceId: input.serviceId,
+      staffId: input.staffId ?? null,
+      dateOnly: true,
+    });
+    // Сначала то, что позже выбранного времени: пациент уже сказал «хочу к
+    // обеду», и утреннее окно ему предлагать бессмысленно. Утро остаётся в
+    // конце списка на случай, если после отказа впереди ничего нет.
+    const after = sameDay.filter((slot) => slot.startsAt >= startsAt.toISOString());
+    const before = sameDay.filter((slot) => slot.startsAt < startsAt.toISOString());
+    const free = [...after, ...before].slice(0, 3);
+    const clock = new Intl.DateTimeFormat("ru-RU", {
+      timeZone: clinic.timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const otherStaff = staffForService(
+      staff.filter((item) => item.isActive && item.id !== input.staffId),
+      input.serviceId,
+    );
+
+    return NextResponse.json(
+      {
+        error: check.reason,
+        conflict: check.conflict ?? null,
+        suggestions: free.map((slot) => ({
+          time: clock.format(new Date(slot.startsAt)),
+          staffId: slot.staffId,
+          staffName: slot.staffName ?? null,
+        })),
+        otherStaff: otherStaff.map((item) => ({
+          id: item.id,
+          name: staffLabel(item),
+        })),
+      },
+      { status: 409 },
+    );
   }
 
   try {

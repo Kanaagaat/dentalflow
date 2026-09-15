@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation"
 import {
   Bot,
   Building2,
+  CalendarCog,
   CalendarDays,
   LayoutDashboard,
   ListChecks,
@@ -28,10 +29,12 @@ const NAV_ITEMS: readonly NavItem[] = [
     exact: true,
   },
   {
+    // Точное совпадение: у расписания есть подстраница настроек, и таб
+    // «Расписание» не должен подсвечиваться, когда открыта она.
     href: "/dashboard/schedule",
     label: "Расписание",
     icon: CalendarDays,
-    exact: false,
+    exact: true,
   },
   {
     href: "/dashboard/clinic",
@@ -69,7 +72,22 @@ const NAV_ITEMS: readonly NavItem[] = [
     icon: Settings,
     exact: false,
   },
+  {
+    href: "/dashboard/schedule/settings",
+    label: "Настройки расписания",
+    icon: CalendarCog,
+    exact: false,
+  },
 ]
+
+/**
+ * Страницы, которые занимают экран целиком.
+ *
+ * У настроек расписания внизу закреплена полоса сохранения — над таб-баром она
+ * встала бы во второй этаж и отняла у формы 60 px. Вернуться отсюда можно
+ * кнопкой «Расписание» в шапке страницы.
+ */
+const FULL_SCREEN_ROUTES = new Set(["/dashboard/schedule/settings"])
 
 export function DashboardShell({
   children,
@@ -159,6 +177,7 @@ export function DashboardShell({
       </main>
 
       <MobileNav
+        isHidden={FULL_SCREEN_ROUTES.has(pathname)}
         items={NAV_ITEMS}
         isActive={isActive}
         agentMode={agentMode}

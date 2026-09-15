@@ -382,8 +382,50 @@
 }
 
 .scheduleGrid {
+  /*
+    Плотность сетки — один набор переменных на все её части: полосы времени,
+    карточки приёмов, линия «сейчас» и штриховка перерыва считаются от
+    --slot-height через calc(), поэтому на телефоне они уменьшаются вместе.
+  */
+  --slot-height: 64px;
+  --time-column: 72px;
+  --day-column: 232px;
+  --week-column: 190px;
+
   display: grid;
   min-width: min-content;
+}
+
+@media (max-width: 759px) {
+  .scheduleGrid {
+    /* 30 минут = 44 px: это минимальная цель для пальца и 5,5 часа на экране
+       телефона. Колонка врача 200 px — одна видна целиком, следующая
+       выглядывает и подсказывает, что сетку листают вбок. */
+    --slot-height: 44px;
+    --time-column: 52px;
+    --day-column: 200px;
+    --week-column: 168px;
+  }
+
+  /* Шапка колонки — 44 px вместо 56: двенадцать сэкономленных пикселей это
+     ещё четверть получасовой полосы в сетке. */
+  .corner,
+  .columnHeader {
+    min-height: 44px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .avatar,
+  .dayAvatar {
+    flex: 0 0 26px;
+    width: 26px;
+    height: 26px;
+  }
+
+  .columnHeader {
+    gap: var(--space-2);
+  }
 }
 
 .corner {
@@ -494,7 +536,7 @@
 .timeRowHour,
 .gridRow,
 .gridRowHour {
-  height: 64px;
+  height: var(--slot-height);
   border-bottom: 1px solid var(--color-surface-muted);
 }
 
@@ -514,17 +556,17 @@
 .timeRowHour span {
   align-self: flex-start;
   padding: 0 2px;
-  transform: translateY(-7px);
+  transform: translateY(-8px);
   background: var(--color-surface);
   color: var(--color-text-subtle);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  line-height: 14px;
+  line-height: 16px;
 }
 
 .timeRowHour span {
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -576,9 +618,14 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
   overflow: hidden;
-  padding: 6px var(--space-2);
+  /*
+    Полоса в 30 минут на телефоне — 44 px, карточка в ней 38: три строки по
+    17 px плюс отбивка сверху и снизу впритык, поэтому поля минимальные.
+    Уменьшать вместо этого шрифт нельзя — 13 px здесь нижняя граница.
+  */
+  padding: 4px var(--space-2);
   border: 1px solid var(--color-border);
   border-left: 3px solid var(--status-color);
   border-radius: var(--radius-sm);
@@ -623,7 +670,8 @@
   opacity: 0.76;
 }
 
-.appointmentCancelled .cardTitle {
+.appointmentCancelled .cardTitle,
+.appointmentCancelled .cardCompactHead {
   text-decoration: line-through;
 }
 
@@ -648,98 +696,123 @@
 }
 
 .cardHead,
-.cardMeta {
+.cardCompactHead {
   display: flex;
   min-width: 0;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
 }
 
-.cardHead {
-  height: 18px;
-}
-
-.cardHead strong {
+.cardHead strong,
+.cardCompactHead strong {
   flex: none;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
-  line-height: 18px;
+  line-height: 17px;
   white-space: nowrap;
 }
 
-.cardHead i {
-  display: inline-block;
-  flex: 0 0 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-color);
-}
-
-.cardHead em,
-.cardMeta em,
-.detailBadge {
+/* Полчаса — одна строка «время + пациент»: имя обрезается многоточием, но
+   шрифт не уменьшается, иначе карточку не прочесть на вытянутой руке. */
+.cardCompactHead > span {
+  min-width: 0;
   overflow: hidden;
-  margin-left: auto;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--status-soft);
-  color: var(--status-color);
-  font-size: 10px;
-  font-style: normal;
+  font-size: 13px;
   font-weight: 600;
   line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* Статус — словом и цветом статуса, без подложки: пилюля на 10 px читалась
+   хуже самой подписи, ради которой её и рисовали. */
+.cardStatusLine {
+  overflow: hidden;
+  color: var(--status-color);
+  font-size: 13px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailBadge {
+  display: inline-flex;
+  overflow: hidden;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--status-color) 30%, var(--status-soft));
+  border-radius: 999px;
+  background: var(--status-soft);
+  color: var(--status-color);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cardTitle,
-.cardDoctor,
-.cardMeta > span {
+.cardDoctor {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.appointmentCompact {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* Имя — одна строка с многоточием, а не две: во второй строке уже не остаётся
+   места на статус, а ради него карточку и читают через весь зал. Полное имя
+   открывается в шторке деталей. */
 .cardTitle {
   display: -webkit-box;
-  min-height: 16px;
+  min-height: 18px;
   color: var(--color-text);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 18px;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-/* Короткий приём: одна строка «Пациент · Услуга», иначе вторая строка обрезается. */
-.cardTitleCompact {
   -webkit-line-clamp: 1;
-}
-
-.cardTitleService {
-  color: var(--color-text-muted);
-  font-weight: 500;
-}
-
-.cardMeta {
-  height: 18px;
-  margin-top: 2px;
-  justify-content: space-between;
-}
-
-.cardMeta > span {
-  min-width: 0;
-  color: var(--color-text-muted);
-  font-size: 11px;
-  white-space: nowrap;
 }
 
 .cardDoctor {
   margin-top: auto;
   color: var(--color-text-subtle);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+/* Перерыв и разовая блокировка: штриховка поверх сетки, но под карточками —
+   приём, назначенный на перерыв, всё равно должно быть видно. */
+.breakBlock {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  z-index: 2;
+  display: grid;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-surface-muted) 0 6px,
+    var(--color-canvas) 6px 12px
+  );
+  place-items: center;
+  pointer-events: none;
+}
+
+.breakBlock span {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -757,6 +830,13 @@
   animation: detailsIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Ручка и подложка нужны только шторке на телефоне; сбоку на мониторе панель
+   и так видно целиком. */
+.sheetGrip,
+.detailsBackdrop {
+  display: none;
+}
+
 .detailsHeader {
   display: flex;
   flex: none;
@@ -770,17 +850,27 @@
 
 .detailsHeader > div {
   display: grid;
+  min-width: 0;
 }
 
-.detailsHeader span {
-  color: var(--color-text-subtle);
-  font-size: 12px;
+.detailsHeader > div > span {
+  color: var(--color-text-muted);
+  font-size: 13px;
 }
 
 .detailsHeader strong {
-  font-size: 19px;
+  font-size: 20px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.detailsBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: 6px;
 }
 
 .detailsBody {
@@ -794,21 +884,52 @@
 
 .detailsTitle {
   display: grid;
-  justify-items: start;
-  gap: var(--space-2);
+  gap: 2px;
 }
 
-.detailsTitle h3 {
-  font-size: 17px;
+.detailsTitle strong {
+  font-size: 18px;
+  font-weight: 600;
   line-height: 1.3;
   text-wrap: pretty;
 }
 
-.detailBadge {
-  margin-left: 0;
-  padding: 4px 9px;
-  font-size: 12px;
-  line-height: 18px;
+.detailsTitle > span {
+  color: var(--color-text-muted);
+  font-size: 15px;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+/* Цель во всю ширину и 52 px высотой: набрать номер получается одной рукой,
+   не целясь в подчёркнутый текст размером со строку списка. */
+.detailsPhone {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-accent-strong);
+  font-size: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.detailsPhone:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.detailsPhoneCta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
 }
 
 .detailsList {
@@ -819,12 +940,17 @@
 
 .detailsList > div {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
+  grid-template-columns: 112px minmax(0, 1fr);
   gap: var(--space-3);
-  font-size: 13px;
+  font-size: 15px;
+  line-height: 1.4;
 }
 
 .detailsList dt {
+  color: var(--color-text-muted);
+}
+
+.detailsEmpty {
   color: var(--color-text-subtle);
 }
 
@@ -839,17 +965,6 @@
   text-underline-offset: 2px;
 }
 
-.noteBox {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-muted);
-  color: var(--color-text-muted);
-  font-size: 13px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-
-.detailsActions,
 .inlineActions {
   display: flex;
   flex-wrap: wrap;
@@ -857,11 +972,25 @@
 }
 
 .detailsActions {
-  margin-top: auto;
-  padding-top: var(--space-2);
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
-.detailsActions button,
+.detailsActionWide {
+  grid-column: 1 / -1;
+}
+
+.detailsActions button {
+  min-height: 48px;
+  padding: 0 var(--space-4);
+  font-size: 16px;
+}
+
 .inlineActions button {
   min-height: 40px;
   padding: 0 var(--space-3);
@@ -1360,13 +1489,57 @@
     padding: 6px var(--space-3);
   }
 
+  /*
+    Детали записи на телефоне — нижняя шторка, а не экран поверх всего: над ней
+    остаётся полоска расписания, и видно, из какого дня карточка открыта.
+    Содержимое прокручивается внутри, действия закреплены над safe-area.
+  */
+  .detailsBackdrop {
+    position: absolute;
+    display: block;
+    inset: 0;
+    z-index: 15;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: rgba(20, 33, 30, 0.4);
+    cursor: pointer;
+    animation: backdropIn 160ms ease-out;
+  }
+
   .details {
     position: absolute;
-    inset: 0;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 16;
     width: 100%;
     max-width: none;
+    max-height: calc(100% - 48px);
     border-left: 0;
-    box-shadow: none;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: var(--shadow-raised);
+    animation-name: sheetIn;
+  }
+
+  .sheetGrip {
+    display: block;
+    width: 40px;
+    height: 4px;
+    flex: none;
+    margin: var(--space-2) auto 0;
+    border-radius: 999px;
+    background: var(--color-border);
+  }
+
+  .detailsHeader {
+    min-height: 0;
+    padding: var(--space-2) var(--space-2) var(--space-3) var(--space-4);
+  }
+
+  .detailsActions {
+    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
   }
 
   /*
@@ -1405,6 +1578,15 @@
   }
 }
 
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes sheetIn {
   from {
     opacity: 0;
@@ -1419,5 +1601,47 @@
 @media (prefers-reduced-motion: reduce) {
   .appointmentCard {
     opacity: 1;
+  }
+}
+
+/*
+ * «Новая запись» под большим пальцем. На мониторе кнопка уже стоит в панели
+ * инструментов, поэтому здесь она появляется только на телефоне — иначе одно и
+ * то же действие висело бы на экране дважды.
+ */
+.fab {
+  position: absolute;
+  right: var(--space-4);
+  /* Над строкой «Показано: N записей» — она остаётся читаемой. */
+  bottom: calc(40px + env(safe-area-inset-bottom));
+  z-index: 14;
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: 0 var(--space-5);
+  border: 1px solid var(--color-accent);
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: 16px;
+  font-weight: 500;
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+}
+
+.fab:active {
+  transform: scale(0.98);
+}
+
+@media (max-width: 759px) {
+  .fab {
+    display: inline-flex;
+  }
+
+  /* Кнопку «+» в панели заменил FAB — два одинаковых действия в одном экране
+     заставляли выбирать между ними. */
+  .toolbar .addButton {
+    display: none;
   }
 }

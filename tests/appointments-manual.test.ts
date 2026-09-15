@@ -221,3 +221,59 @@ test("без входа запись не создаётся", async () => {
   assert.equal(response.status, 401);
   assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, 2);
 });
+
+/**
+ * Отказ 409 несёт не только фразу, но и разбор: форма записи собирает из него
+ * объяснение «чьё это время» и кнопки со свободными окнами. Без разбора
+ * администратор у стойки читал бы «время занято» и подбирал новое наугад.
+ */
+test("занятое время объясняет, чей это приём и когда освободится", async () => {
+  const cookie = await signedInCookie();
+  assert.equal((await createRequest(validInput(), cookie)).status, 201);
+
+  const response = await createRequest(
+    validInput({ patientName: "Марат Сейтжанов", time: "10:00" }),
+    cookie,
+  );
+  assert.equal(response.status, 409);
+
+  const body = (await response.json()) as {
+    conflict: { kind: string; at: string; until: string; patientName: string } | null;
+    suggestions: Array<{ time: string }>;
+  };
+  assert.equal(body.conflict?.kind, "busy");
+  assert.equal(body.conflict?.at, "10:00");
+  assert.equal(body.conflict?.until, "10:30");
+  assert.equal(body.conflict?.patientName, "Асель Досжанова");
+
+  // Освободившееся время должно быть среди предложенных: администратор
+  // подставляет его одним нажатием, не считая длительность в уме.
+  // Окна предлагаются после занятого времени: пациент уже назвал часть дня, и
+  // утреннее окно в ответ на «хочу к обеду» ему не подходит.
+  assert.ok(body.suggestions.length > 0);
+  assert.ok(body.suggestions.every((slot) => slot.time > "10:00"));
+});
+
+test("перерыв и выходной приходят таким же разбором, как занятое время", async () => {
+  const cookie = await signedInCookie();
+
+  const atBreak = await createRequest(validInput({ time: "13:00" }), cookie);
+  const breakBody = (await atBreak.json()) as {
+    conflict: { kind: string; start: string; end: string } | null;
+  };
+  assert.equal(breakBody.conflict?.kind, "break");
+  assert.equal(breakBody.conflict?.start, "13:00");
+
+  await dentalRepository.addAvailabilityException(PRIMARY_CLINIC_ID, {
+    type: "day_off",
+    startDate: DATE,
+    endDate: DATE,
+    reason: "Санитарный день",
+  });
+  const dayOff = await createRequest(validInput(), cookie);
+  const dayOffBody = (await dayOff.json()) as {
+    conflict: { kind: string; reason: string | null } | null;
+  };
+  assert.equal(dayOffBody.conflict?.kind, "closed");
+  assert.equal(dayOffBody.conflict?.reason, "Санитарный день");
+});

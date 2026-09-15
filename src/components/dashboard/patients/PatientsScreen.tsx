@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { MessagesSquare, Pencil, Plus, Search, Trash2, Users } from "lucide-react"
+import { MessagesSquare, Pencil, Phone, Plus, Search, Trash2, Users } from "lucide-react"
 import type { Patient, PatientInput } from "@/lib/types"
 import { birthDateProblem, EARLIEST_BIRTH_DATE, localDateKey } from "@/lib/data/birth-date"
 import { phoneKey } from "@/lib/data/phone"
@@ -194,6 +194,7 @@ export function PatientsScreen() {
 
       {data ? (
         <Panel
+          stickyHeader
           title="Список пациентов"
           description={
             patients.length ? `Всего: ${patients.length}` : undefined
@@ -284,9 +285,17 @@ export function PatientsScreen() {
                               {PATIENT_SOURCE_LABEL[patient.source]}
                             </StatusBadge>
                           </div>
+                          {/*
+                            Те же факты, что в колонках справа, но одной строкой:
+                            на телефоне пять пар «подпись → значение» давали
+                            карточку в 240 px, из которых половина — подписи.
+                            Колонки остаются для таблицы на мониторе.
+                          */}
+                          <span className={styles.facts}>{factsLine(patient)}</span>
                         </td>
                         <td data-label="Телефон">
                           <a className={styles.phone} href={patient.phoneHref}>
+                            <Phone className={styles.phoneIcon} size={18} aria-hidden="true" />
                             {patient.phone}
                           </a>
                         </td>
@@ -378,6 +387,21 @@ export function PatientsScreen() {
   )
 }
 
+/** «14 марта 1988 · 38 лет · 3 записи · ближайшая Завтра, 11:00» */
+function factsLine(patient: Patient): string {
+  return [
+    patient.birthDate ? formatBirthDate(patient.birthDate) : null,
+    formatVisitsCount(patient.appointmentsCount),
+    patient.nextVisitAt
+      ? `ближайшая ${formatDayTime(patient.nextVisitAt).toLocaleLowerCase("ru-RU")}`
+      : patient.lastVisitAt
+        ? `последняя ${formatDayTime(patient.lastVisitAt).toLocaleLowerCase("ru-RU")}`
+        : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
 function PatientForm({
   draft,
   original,
@@ -406,13 +430,15 @@ function PatientForm({
   const newDigits = phoneKey(draft.phone)
   const phoneChanged =
     Boolean(original) && newDigits.length >= 10 && newDigits !== phoneKey(original?.phone ?? "")
+  // Предупреждение называет числа, а не последствия вообще: «переедут записи»
+  // и «переедут 3 записи» — разные решения для того, кто правит опечатку.
   const phoneNotice = phoneChanged
     ? [
         original?.appointmentsCount
-          ? "Записи на приём перейдут на новый номер, напоминания придут на него."
+          ? `${formatVisitsCount(original.appointmentsCount)} перейдут на новый номер, напоминания придут на него.`
           : null,
         original?.conversationId
-          ? "Переписка в WhatsApp останется у прежнего номера: с него пишет пациент."
+          ? `Переписка в WhatsApp останется у номера ${original.phone}: с него пишет пациент.`
           : null,
       ]
         .filter(Boolean)

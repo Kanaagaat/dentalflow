@@ -1,122 +1,34 @@
-.page {
-  display: grid;
-  gap: var(--space-5);
-  min-width: 0;
-  width: 100%;
-  max-width: 1560px;
-}
-
-.headerActions {
-  display: flex;
-  gap: var(--space-2);
-}
-
-/*
- * На телефоне заголовок стоит над календарём, и неактивная кнопка «Сохранить»
- * отнимала у него целую строку. Появляется, как только в расписании есть что
- * сохранять.
- */
-@media (max-width: 767px) {
-  .saveIdle {
-    display: none;
-  }
-}
-
 .appointments {
   width: 100%;
   max-width: 1560px;
-  margin-bottom: var(--space-5);
 }
 
-.status:empty {
-  display: none;
-}
-
-.dirtyHint {
-  color: var(--color-text-muted);
-  font-size: 14px;
-}
-
-.exceptionForm {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-3);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.exceptionSubmit {
-  display: flex;
-  align-items: end;
-}
-
-.exceptionSubmit > button {
-  width: 100%;
-}
-
-.formError {
-  padding-top: var(--space-3);
-}
-
-.exceptionList {
-  padding-top: var(--space-2);
-}
-
-.exceptionRow {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.exceptionRow:last-child {
-  border-bottom: none;
-}
-
-.exceptionMain {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.exceptionDate {
-  font-weight: 500;
-}
-
-.exceptionMeta {
-  display: flex;
-  flex-wrap: wrap;
+.settingsLink {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.exceptionTime {
+  min-height: var(--tap-target);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: 14px;
-  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  text-decoration: none;
 }
 
-.exceptionReason {
-  color: var(--color-text-muted);
-  font-size: 14px;
+.settingsLink:hover {
+  color: var(--color-text);
+  background: var(--color-surface-muted);
 }
 
-@media (min-width: 700px) {
-  .exceptionForm {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: end;
-  }
-
-  .exceptionSubmit > button {
-    width: auto;
-  }
-}
-
-/* The desktop sidebar leaves less room than the viewport width suggests. */
-@media (min-width: 1400px) {
-  .exceptionForm {
-    grid-template-columns: 160px 220px repeat(2, 120px) minmax(180px, 1fr) auto;
+/*
+ * На телефоне настройки живут в шторке «Ещё», и дублировать их кнопкой над
+ * календарём незачем: строка отнимала у агенды целый приём.
+ */
+@media (max-width: 767px) {
+  .settingsLink {
+    display: none;
   }
 }

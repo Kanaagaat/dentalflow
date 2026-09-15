@@ -69,6 +69,12 @@
   font-weight: 500;
 }
 
+/* Строка фактов и иконка телефона нужны только мобильной карточке. */
+.facts,
+.phoneIcon {
+  display: none;
+}
+
 .phone {
   color: var(--color-accent-strong);
   font-variant-numeric: tabular-nums;
@@ -181,17 +187,20 @@
   }
 }
 
-/* На узких экранах таблица превращается в карточки.
-   Заголовки остаются в дереве доступности, поэтому скрыты клипом, а не display:none. */
+/*
+ * На узких экранах таблица превращается в карточки.
+ *
+ * Не в пять строк «подпись → значение», а в настоящую карточку: имя, факты
+ * одной строкой, телефон кнопкой во всю ширину. Подписи колонок остаются в
+ * дереве доступности — заголовки <th> скрыты клипом, а не display: none.
+ */
 @media (max-width: 767px) {
   .tableWrap {
     overflow-x: visible;
   }
 
   .table,
-  .table tbody,
-  .table tr,
-  .table td {
+  .table tbody {
     display: block;
     width: 100%;
   }
@@ -206,10 +215,14 @@
   }
 
   .table tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    width: 100%;
     margin-bottom: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
   }
 
   .table tr:last-child {
@@ -217,47 +230,95 @@
   }
 
   .table td {
-    display: grid;
-    grid-template-columns: 116px minmax(0, 1fr);
-    align-items: baseline;
-    gap: var(--space-3);
-    padding: 4px 0;
+    display: block;
+    flex: 1 1 100%;
+    padding: 0;
     border-bottom: none;
     font-size: 14px;
   }
 
-  /* Телефон на телефоне — основной способ связаться, поэтому полноценная цель. */
-  .phone {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--tap-target);
-  }
-
-  .table td:first-child {
-    padding-bottom: var(--space-2);
-  }
-
+  /* Подписи колонок карточке не нужны: строка фактов уже называет значения. */
   .table td::before {
-    content: attr(data-label);
-    color: var(--color-text-muted);
-  }
-
-  .table td:last-child::before {
     content: none;
   }
 
-  .table td:last-child {
-    grid-template-columns: minmax(0, 1fr);
-    margin-top: var(--space-2);
+  .table td:nth-child(1) {
+    order: 1;
+  }
+
+  /* Дата рождения, записи и ближайший визит собраны в .facts одной строкой. */
+  .table td:nth-child(3),
+  .table td:nth-child(4) {
+    display: none;
+  }
+
+  /* Заметка — своей строкой; пустую («—») не показываем вовсе. */
+  .table td:nth-child(5) {
+    order: 2;
+  }
+
+  .table td:nth-child(5):has(> .muted) {
+    display: none;
+  }
+
+  .table td:nth-child(2) {
+    order: 3;
+  }
+
+  .table td:nth-child(6) {
+    order: 4;
+  }
+
+  .identity {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .name {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .facts {
+    display: block;
+    margin-top: 4px;
+    color: var(--color-text-muted);
+    font-size: 14px;
+    line-height: 1.35;
+    text-wrap: pretty;
+  }
+
+  /*
+   * Позвонить — то, ради чего карточку открывают у стойки. Поэтому номер тут
+   * не ссылка в строке, а цель во всю ширину карточки.
+   */
+  .phone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: var(--tap-target);
+    padding: 0 var(--space-4);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    font-size: 16px;
+    font-weight: 550;
+    white-space: normal;
+  }
+
+  .phoneIcon {
+    display: block;
+    flex: none;
   }
 
   .rowActions,
   .confirm {
     justify-content: flex-start;
-  }
-
-  .phone {
-    white-space: normal;
   }
 
   .note {

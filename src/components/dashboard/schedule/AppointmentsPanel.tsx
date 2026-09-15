@@ -13,6 +13,7 @@ import {
   Maximize2,
   Minimize2,
   Pencil,
+  Phone,
   Plus,
   RotateCcw,
   Search,
@@ -38,6 +39,7 @@ import { apiSend } from "../api"
 import {
   APPOINTMENT_SOURCE_LABEL,
   APPOINTMENT_STATUS_LABEL,
+  APPOINTMENT_STATUS_SHORT,
   REMINDER_STATUS_LABEL,
 } from "../labels"
 import {
@@ -48,10 +50,12 @@ import {
   localDateKey,
   todayIsoDate,
 } from "../format"
+import { dayBreaks } from "./agenda"
 import { NewAppointmentForm } from "./NewAppointmentForm"
+import { DayAgenda } from "./DayAgenda"
 import styles from "./AppointmentsPanel.module.css"
 
-type ViewMode = "day" | "week"
+type ViewMode = "agenda" | "day" | "week"
 
 interface Provider {
   id: string
@@ -75,7 +79,18 @@ interface PositionedAppointment {
 }
 
 const SLOT_MINUTES = 30
-const SLOT_HEIGHT = 64
+
+/**
+ * Высота получасовой полосы задаётся в CSS переменной --slot-height: на
+ * телефоне 44 px (минимальный тап, 5,5 часа на экране), на мониторе 64 px.
+ * Поэтому JS считает не пиксели, а количество полос, а в высоту их переводит
+ * calc() — иначе при смене ширины окна карточки уехали бы мимо сетки.
+ */
+function slotSpan(minutes: number, offsetPx = 0): string {
+  const count = Math.round((minutes / SLOT_MINUTES) * 1e4) / 1e4
+  const offset = offsetPx === 0 ? "" : ` ${offsetPx > 0 ? "+" : "-"} ${Math.abs(offsetPx)}px`
+  return `calc(var(--slot-height) * ${count}${offset})`
+}
 const APPOINTMENTS_REFRESH_MS = 5_000
 const DEFAULT_START = 8 * 60
 const DEFAULT_END = 20 * 60
@@ -226,9 +241,9 @@ function useIsMobile(): boolean {
 }
 
 export function AppointmentsPanel({
-  rules: _rules,
-  exceptions: _exceptions,
-  vacations: _vacations,
+  rules,
+  exceptions,
+  vacations,
 }: {
   rules: AvailabilityRule[] | null
   exceptions: AvailabilityException[]
@@ -242,7 +257,10 @@ export function AppointmentsPanel({
   const servicesState = useAsyncData<Service[]>("/api/dashboard/services")
   const clinicState = useAsyncData<ClinicProfile>("/api/dashboard/clinic")
 
-  const [view, setView] = useState<ViewMode>("day")
+  // Режим не выбран — значит, его выбирает экран: на телефоне агенда, на
+  // мониторе сетка по врачам. Как только администратор нажал на переключатель,
+  // выбор становится его и переворот экрана ничего не меняет.
+  const [chosenView, setChosenView] = useState<ViewMode | null>(null)
   const [date, setDate] = useState(todayIsoDate())
   const [search, setSearch] = useState("")
   const [doctorFilter, setDoctorFilter] = useState("all")
@@ -256,7 +274,12 @@ export function AppointmentsPanel({
   // На телефоне поиск и фильтры свёрнуты: развёрнутые, они занимали почти весь
   // первый экран, и под сам календарь оставалось полторы строки.
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [createAtTime, setCreateAtTime] = useState<string | null>(null)
   const isMobile = useIsMobile()
+
+  const defaultView: ViewMode = isMobile ? "agenda" : "day"
+  const view = chosenView ?? defaultView
+  const setView = setChosenView
 
   const all = useMemo(
     () => [...(appointmentsState.data ?? [])].sort((a, b) => a.start.localeCompare(b.start)),
@@ -323,7 +346,10 @@ export function AppointmentsPanel({
   useEffect(() => {
     function closeWithEscape(event: KeyboardEvent) {
       if (event.key !== "Escape") return
-      if (isAdding) setIsAdding(false)
+      if (isAdding) {
+        setIsAdding(false)
+        setCreateAtTime(null)
+      }
       else if (selectedId) setSelectedId(null)
       else if (isFullscreen) setIsFullscreen(false)
     }
@@ -332,7 +358,7 @@ export function AppointmentsPanel({
   }, [isAdding, isFullscreen, selectedId])
 
   const displayedDates = useMemo(() => {
-    if (view === "day") return [date]
+    if (view !== "week") return [date]
     const monday = startOfWeek(date)
     return Array.from({ length: 7 }, (_, index) => shiftDate(monday, index))
   }, [date, view])
@@ -371,7 +397,7 @@ export function AppointmentsPanel({
       ? providers.filter((item) => item.id === weekProvider)
       : doctorFilter !== "all"
         ? providers.filter((item) => item.id === doctorFilter)
-        : isMobile
+        : isMobile && view === "day"
           ? providers.filter((item) => item.id === mobileProvider)
           : providers
 
@@ -405,7 +431,20 @@ export function AppointmentsPanel({
     }))
   }, [date, displayedDates, filtered, providers, view, visibleProviders])
 
-  const boardAppointments = columns.flatMap((column) => column.appointments)
+  // Агенда живёт мимо колонок: в ней один день и либо все врачи, либо один
+  // выбранный чипом — сетка тех же приёмов по колонкам ей не нужна.
+  const agendaAppointments = useMemo(
+    () =>
+      filtered.filter(
+        (appointment) =>
+          localDateKey(appointment.start) === date &&
+          (doctorFilter === "all" || providerId(appointment) === doctorFilter),
+      ),
+    [date, doctorFilter, filtered],
+  )
+
+  const boardAppointments =
+    view === "agenda" ? agendaAppointments : columns.flatMap((column) => column.appointments)
   const startMinute = Math.max(
     0,
     Math.floor(
@@ -424,13 +463,28 @@ export function AppointmentsPanel({
     { length: Math.max(1, (endMinute - startMinute) / SLOT_MINUTES) },
     (_, index) => startMinute + index * SLOT_MINUTES,
   )
-  const gridHeight = rows.length * SLOT_HEIGHT
+  const gridHeight = slotSpan(rows.length * SLOT_MINUTES)
   const now = new Date()
   const nowMinute = now.getHours() * 60 + now.getMinutes()
   const today = todayIsoDate()
   const showNow =
     displayedDates.includes(today) && nowMinute >= startMinute && nowMinute <= endMinute
-  const nowTop = ((nowMinute - startMinute) / SLOT_MINUTES) * SLOT_HEIGHT
+  // Перерыв в сетке — заштрихованная полоса, а не пустое место: пустое место
+  // администратор читает как свободное время и предлагает его пациенту.
+  const breaksByDate = new Map(
+    displayedDates.map((day) => [
+      day,
+      dayBreaks({ date: day, rules, exceptions })
+        .map((item) => ({
+          ...item,
+          start: Math.max(item.start, startMinute),
+          end: Math.min(item.end, endMinute),
+        }))
+        .filter((item) => item.end > item.start),
+    ]),
+  )
+  const nowTop = slotSpan(nowMinute - startMinute)
+  const nowChipTop = slotSpan(nowMinute - startMinute, -9)
   const selected = all.find((item) => item.id === selectedId) ?? null
   const loadError = appointmentsState.error ?? staffState.error
   const isLoading =
@@ -453,8 +507,9 @@ export function AppointmentsPanel({
   function addAppointment(created: Appointment) {
     appointmentsState.replace([...(appointmentsState.data ?? []), created])
     setDate(localDateKey(created.start))
-    setView("day")
+    if (view === "week") setView(defaultView)
     setIsAdding(false)
+    setCreateAtTime(null)
     setCreatedMessage(true)
     setSelectedId(created.id)
   }
@@ -470,13 +525,18 @@ export function AppointmentsPanel({
     (search.trim() ? 1 : 0) + (doctorFilter !== "all" ? 1 : 0) + (statusFilter !== "all" ? 1 : 0)
 
   const dateLabel =
-    view === "day"
-      ? (isMobile ? shortDateFormatter : longDateFormatter).format(parseDateKey(date))
-      : formatWeekRange(displayedDates[0], displayedDates.at(-1) ?? date)
+    view === "week"
+      ? formatWeekRange(displayedDates[0], displayedDates.at(-1) ?? date)
+      : (isMobile ? shortDateFormatter : longDateFormatter).format(parseDateKey(date))
   const dateSub =
-    view === "day"
-      ? `${weekdayFormatter.format(parseDateKey(date))}${date === today ? " · сегодня" : ""}`
-      : visibleProviders[0]?.name ?? "Все врачи"
+    view === "week"
+      ? visibleProviders[0]?.name ?? "Все врачи"
+      : [
+          `${weekdayFormatter.format(parseDateKey(date))}${date === today ? " · сегодня" : ""}`,
+          view === "agenda" ? pluralAppointments(agendaAppointments.length) : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
 
   return (
     <section
@@ -486,7 +546,7 @@ export function AppointmentsPanel({
       <div className={styles.toolbar}>
         <div className={styles.dateNavigation}>
           <IconButton
-            label={view === "day" ? "Предыдущий день" : "Предыдущая неделя"}
+            label={view === "week" ? "Предыдущая неделя" : "Предыдущий день"}
             icon={<ChevronLeft size={18} aria-hidden="true" />}
             onClick={() => navigate(-1)}
           />
@@ -501,7 +561,7 @@ export function AppointmentsPanel({
             Сегодня
           </button>
           <IconButton
-            label={view === "day" ? "Следующий день" : "Следующая неделя"}
+            label={view === "week" ? "Следующая неделя" : "Следующий день"}
             icon={<ChevronRight size={18} aria-hidden="true" />}
             onClick={() => navigate(1)}
           />
@@ -515,11 +575,19 @@ export function AppointmentsPanel({
         <div className={styles.segmented} role="group" aria-label="Период расписания">
           <button
             type="button"
+            className={view === "agenda" ? styles.segmentActive : styles.segment}
+            aria-pressed={view === "agenda"}
+            onClick={() => setView("agenda")}
+          >
+            Агенда
+          </button>
+          <button
+            type="button"
             className={view === "day" ? styles.segmentActive : styles.segment}
             aria-pressed={view === "day"}
             onClick={() => setView("day")}
           >
-            День
+            Сетка
           </button>
           <button
             type="button"
@@ -638,6 +706,39 @@ export function AppointmentsPanel({
       </div>
 
       {/* С одним врачом переключать нечего, а строка чипа отнимала место у сетки. */}
+      {view === "agenda" && providers.length > 1 ? (
+        <div className={styles.providerChips} aria-label="Выбор врача">
+          <button
+            type="button"
+            className={doctorFilter === "all" ? styles.providerChipActive : styles.providerChip}
+            aria-pressed={doctorFilter === "all"}
+            onClick={() => {
+              setDoctorFilter("all")
+              setSelectedId(null)
+            }}
+          >
+            Все врачи · {providers.length}
+          </button>
+          {providers.map((provider) => (
+            <button
+              key={provider.id}
+              type="button"
+              className={
+                provider.id === doctorFilter ? styles.providerChipActive : styles.providerChip
+              }
+              aria-pressed={provider.id === doctorFilter}
+              onClick={() => {
+                setDoctorFilter(provider.id)
+                setMobileProvider(provider.id)
+                setSelectedId(null)
+              }}
+            >
+              {provider.initials} · {provider.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {isMobile && view === "day" && providers.length > 1 ? (
         <div className={styles.providerChips} aria-label="Выбор врача">
           {providers.map((provider) => (
@@ -675,7 +776,7 @@ export function AppointmentsPanel({
             />
           ) : null}
 
-          {!isLoading && !loadError && boardAppointments.length === 0 ? (
+          {!isLoading && !loadError && view !== "agenda" && boardAppointments.length === 0 ? (
             <BoardState
               tone="empty"
               title="Записей нет"
@@ -697,7 +798,23 @@ export function AppointmentsPanel({
             />
           ) : null}
 
-          {!isLoading && !loadError && boardAppointments.length > 0 ? (
+          {!isLoading && !loadError && view === "agenda" ? (
+            <DayAgenda
+              date={date}
+              appointments={agendaAppointments}
+              rules={rules}
+              exceptions={exceptions}
+              vacations={vacations}
+              selectedId={selectedId}
+              onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+              onCreateAt={(time) => {
+                setCreateAtTime(time)
+                setIsAdding(true)
+              }}
+            />
+          ) : null}
+
+          {!isLoading && !loadError && view !== "agenda" && boardAppointments.length > 0 ? (
             <>
               <div
                 className={styles.gridScroll}
@@ -709,8 +826,10 @@ export function AppointmentsPanel({
                 aria-label={`Расписание: ${dateLabel}`}
                 style={
                   {
-                    gridTemplateColumns: `72px repeat(${columns.length}, minmax(${view === "week" ? 190 : 232}px, 1fr))`,
-                    gridTemplateRows: `auto ${gridHeight}px`,
+                    gridTemplateColumns: `var(--time-column) repeat(${columns.length}, minmax(${
+                      view === "week" ? "var(--week-column)" : "var(--day-column)"
+                    }, 1fr))`,
+                    gridTemplateRows: `auto ${gridHeight}`,
                   } as CSSProperties
                 }
               >
@@ -757,7 +876,7 @@ export function AppointmentsPanel({
                     </div>
                   ))}
                   {showNow ? (
-                    <span className={styles.nowChip} style={{ top: nowTop - 9 }}>
+                    <span className={styles.nowChip} style={{ top: nowChipTop }}>
                       {String(now.getHours()).padStart(2, "0")}:
                       {String(now.getMinutes()).padStart(2, "0")}
                     </span>
@@ -776,6 +895,18 @@ export function AppointmentsPanel({
                         className={minute % 60 === 0 ? styles.gridRowHour : styles.gridRow}
                         key={minute}
                       />
+                    ))}
+                    {(breaksByDate.get(column.date) ?? []).map((item) => (
+                      <div
+                        className={styles.breakBlock}
+                        key={`break-${item.start}-${item.end}`}
+                        style={{
+                          top: slotSpan(item.start - startMinute),
+                          height: slotSpan(item.end - item.start, -2),
+                        }}
+                      >
+                        <span>{item.label}</span>
+                      </div>
                     ))}
                     {showNow && column.date === today ? (
                       <div className={styles.nowLine} style={{ top: nowTop }} aria-hidden="true" />
@@ -821,11 +952,27 @@ export function AppointmentsPanel({
             onRescheduled={(updated) => {
               updateAppointment(updated)
               setDate(localDateKey(updated.start))
-              setView("day")
+              if (view === "week") setView(defaultView)
             }}
           />
         ) : null}
       </div>
+
+      {/*
+        Главное действие экрана стоит под большим пальцем, а не в шапке: у стойки
+        админку держат одной рукой, и до верхней панели на 812 px не дотянуться.
+      */}
+      <button
+        type="button"
+        className={styles.fab}
+        onClick={() => {
+          setCreateAtTime(null)
+          setIsAdding(true)
+        }}
+      >
+        <Plus size={20} aria-hidden="true" />
+        Новая запись
+      </button>
 
       <footer className={styles.legend}>
         <span className={styles.legendLabel}>Легенда:</span>
@@ -848,7 +995,10 @@ export function AppointmentsPanel({
         <div
           className={styles.modalBackdrop}
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setIsAdding(false)
+            if (event.target === event.currentTarget) {
+              setIsAdding(false)
+              setCreateAtTime(null)
+            }
           }}
         >
           <div
@@ -865,13 +1015,20 @@ export function AppointmentsPanel({
               <IconButton
                 label="Закрыть форму"
                 icon={<X size={19} aria-hidden="true" />}
-                onClick={() => setIsAdding(false)}
+                onClick={() => {
+                  setIsAdding(false)
+                  setCreateAtTime(null)
+                }}
               />
             </div>
             <NewAppointmentForm
               defaultDate={date}
+              defaultTime={createAtTime}
               onCreated={addAppointment}
-              onCancel={() => setIsAdding(false)}
+              onCancel={() => {
+                setIsAdding(false)
+                setCreateAtTime(null)
+              }}
             />
           </div>
         </div>
@@ -902,18 +1059,23 @@ function AppointmentCard({
   const { appointment, lane, lanes } = item
   const start = minutesInDay(appointment.start)
   const end = minutesInDay(appointment.end)
-  const top = ((start - startMinute) / SLOT_MINUTES) * SLOT_HEIGHT
-  const height = Math.max(34, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 6)
+  const top = slotSpan(start - startMinute)
+  const height = `max(34px, ${slotSpan(end - start, -6)})`
   const width = 100 / lanes
-  const compact = height < 72
-  const roomy = height >= 122
+  // Что помещается в карточку, решает длительность, а не высота в пикселях:
+  // высота полосы разная на телефоне и мониторе, а полчаса — всегда две строки.
+  const minutes = end - start
+  const compact = minutes <= SLOT_MINUTES
+  const roomy = minutes >= 90
 
   return (
     <button
       type="button"
       className={`${styles.appointmentCard} ${statusClass(appointment.status)} ${
-        selected ? styles.appointmentSelected : ""
-      } ${appointment.status === "cancelled" ? styles.appointmentCancelled : ""}`}
+        compact ? styles.appointmentCompact : ""
+      } ${selected ? styles.appointmentSelected : ""} ${
+        appointment.status === "cancelled" ? styles.appointmentCancelled : ""
+      }`}
       style={
         {
           top,
@@ -927,33 +1089,43 @@ function AppointmentCard({
       aria-pressed={selected}
       onClick={onSelect}
     >
-      <span className={styles.cardHead}>
-        <strong>
-          {formatTime(appointment.start)}–{formatTime(appointment.end)}
-        </strong>
-        <i aria-hidden="true" />
-        {compact ? <em>{APPOINTMENT_STATUS_LABEL[appointment.status]}</em> : null}
-      </span>
       {/*
-        Первым после времени идёт пациент: администратор ищет в календаре «кто
-        записан», а услуга у нескольких приёмов подряд часто одна и та же. В
-        короткой карточке услуга дописывается в ту же строку.
+        Получасовая карточка — две строки по 13 px: «время + пациент» и статус
+        словом. Услуга в неё не печатается: уместить её можно было бы только
+        уменьшив шрифт, а полное имя, услуга и цена всё равно открываются в
+        шторке деталей одним тапом.
       */}
-      <span className={`${styles.cardTitle} ${compact ? styles.cardTitleCompact : ""}`}>
-        {appointment.patientName}
-        {compact ? (
-          <span className={styles.cardTitleService}> · {appointment.serviceName}</span>
-        ) : null}
-      </span>
-      {!compact ? (
-        <span className={styles.cardMeta}>
-          <span>{appointment.serviceName}</span>
-          <em>{APPOINTMENT_STATUS_LABEL[appointment.status]}</em>
-        </span>
-      ) : null}
-      {roomy && appointment.staffName ? (
-        <span className={styles.cardDoctor}>{appointment.staffName}</span>
-      ) : null}
+      {compact ? (
+        <>
+          <span className={styles.cardCompactHead}>
+            <strong>{formatTime(appointment.start)}</strong>
+            <span>{appointment.patientName}</span>
+          </span>
+          <span className={styles.cardStatusLine}>
+            {APPOINTMENT_STATUS_SHORT[appointment.status]}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className={styles.cardHead}>
+            <strong>
+              {formatTime(appointment.start)}–{formatTime(appointment.end)}
+            </strong>
+          </span>
+          {/*
+            Первым после времени идёт пациент: администратор ищет в календаре
+            «кто записан», а услуга у нескольких приёмов подряд часто одна и
+            та же.
+          */}
+          <span className={styles.cardTitle}>{appointment.patientName}</span>
+          <span className={styles.cardStatusLine}>
+            {appointment.serviceName} · {APPOINTMENT_STATUS_SHORT[appointment.status]}
+          </span>
+          {roomy && appointment.staffName ? (
+            <span className={styles.cardDoctor}>{appointment.staffName}</span>
+          ) : null}
+        </>
+      )}
     </button>
   )
 }
@@ -1058,187 +1230,223 @@ function AppointmentDetails({
   }
 
   return (
-    <aside className={styles.details} aria-label={`Запись ${appointment.patientName}`}>
-      <div className={styles.detailsHeader}>
-        <div>
-          <span>{formatDateLabel(localDateKey(appointment.start))}</span>
-          <strong>
-            {formatTime(appointment.start)}–{formatTime(appointment.end)}
-          </strong>
+    <>
+      {/*
+        Подложка закрывает шторку тапом мимо неё. Свайп вниз — не единственный
+        способ закрыть: у крестика и подложки нет жеста, которому надо учиться.
+        На мониторе панель стоит сбоку, и подложка там не нужна.
+      */}
+      <button
+        type="button"
+        className={styles.detailsBackdrop}
+        aria-label="Закрыть детали записи"
+        onClick={onClose}
+      />
+      <aside className={styles.details} aria-label={`Запись ${appointment.patientName}`}>
+        <span className={styles.sheetGrip} aria-hidden="true" />
+        <div className={styles.detailsHeader}>
+          <div>
+            <span>{formatDateLabel(localDateKey(appointment.start))}</span>
+            {/*
+              Первым — время и статус: ради них карточку и открывают у стойки,
+              когда пациент стоит напротив.
+            */}
+            <strong>
+              {formatTime(appointment.start)}–{formatTime(appointment.end)}
+            </strong>
+            <span className={styles.detailsBadges}>
+              <span className={`${styles.detailBadge} ${statusClass(appointment.status)}`}>
+                {APPOINTMENT_STATUS_LABEL[appointment.status]}
+              </span>
+            </span>
+          </div>
+          <IconButton
+            label="Закрыть детали записи"
+            icon={<X size={19} aria-hidden="true" />}
+            onClick={onClose}
+          />
         </div>
-        <IconButton
-          label="Закрыть детали записи"
-          icon={<X size={19} aria-hidden="true" />}
-          onClick={onClose}
-        />
-      </div>
 
-      <div className={styles.detailsBody}>
-        <div className={styles.detailsTitle}>
-          <h3>{appointment.serviceName}</h3>
-          <span className={`${styles.detailBadge} ${statusClass(appointment.status)}`}>
-            {APPOINTMENT_STATUS_LABEL[appointment.status]}
-          </span>
-        </div>
+        <div className={styles.detailsBody}>
+          <div className={styles.detailsTitle}>
+            <strong>{appointment.patientName}</strong>
+            <span>{appointment.serviceName}</span>
+          </div>
 
-        <dl className={styles.detailsList}>
-          <div>
-            <dt>Пациент</dt>
-            <dd>{appointment.patientName}</dd>
-          </div>
-          <div>
-            <dt>Телефон</dt>
-            <dd>
-              <a href={`tel:${appointment.patientPhone.replace(/[^\d+]/g, "")}`}>
-                {appointment.patientPhone}
-              </a>
-            </dd>
-          </div>
-          <div>
-            <dt>Врач</dt>
-            <dd>{appointment.staffName || "Без врача"}</dd>
-          </div>
-          {provider?.specialty ? (
+          {/*
+            Телефон — отдельная цель во всю ширину с подписью «Позвонить», а не
+            ссылка в ряду прочих строк: звонок пациенту это второе по частоте
+            действие после переноса записи.
+          */}
+          <a
+            className={styles.detailsPhone}
+            href={`tel:${appointment.patientPhone.replace(/[^\d+]/g, "")}`}
+          >
+            <span>{appointment.patientPhone}</span>
+            <span className={styles.detailsPhoneCta}>
+              <Phone size={18} aria-hidden="true" />
+              Позвонить
+            </span>
+          </a>
+
+          <dl className={styles.detailsList}>
             <div>
-              <dt>Специализация</dt>
-              <dd>{provider.specialty}</dd>
+              <dt>Врач</dt>
+              <dd>{appointment.staffName || "Без врача"}</dd>
+            </div>
+            {provider?.specialty ? (
+              <div>
+                <dt>Специализация</dt>
+                <dd>{provider.specialty}</dd>
+              </div>
+            ) : null}
+            <div>
+              <dt>Длительность</dt>
+              <dd>{formatDuration(duration)}</dd>
+            </div>
+            <div>
+              <dt>Стоимость</dt>
+              <dd>{price ? formatPrice(price) : "Цена не указана"}</dd>
+            </div>
+            <div>
+              <dt>Источник</dt>
+              <dd>{APPOINTMENT_SOURCE_LABEL[appointment.source]}</dd>
+            </div>
+            <div>
+              <dt>Напоминание</dt>
+              <dd>
+                {appointment.reminderStatus
+                  ? REMINDER_STATUS_LABEL[appointment.reminderStatus]
+                  : "Нет данных"}
+              </dd>
+            </div>
+            <div>
+              <dt>Заметка</dt>
+              <dd className={appointment.notes ? undefined : styles.detailsEmpty}>
+                {appointment.notes || "Нет"}
+              </dd>
+            </div>
+          </dl>
+
+          {mode === "note" ? (
+            <div className={styles.inlineForm}>
+              <Field label="Заметка администратора" htmlFor={`details-note-${appointment.id}`}>
+                <textarea
+                  id={`details-note-${appointment.id}`}
+                  rows={4}
+                  maxLength={2000}
+                  value={note}
+                  autoFocus
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </Field>
+              <div className={styles.inlineActions}>
+                <Button variant="primary" isBusy={isSaving} onClick={saveNote}>
+                  Сохранить
+                </Button>
+                <Button variant="ghost" disabled={isSaving} onClick={() => setMode("idle")}>
+                  Отмена
+                </Button>
+              </div>
             </div>
           ) : null}
-          <div>
-            <dt>Длительность</dt>
-            <dd>{formatDuration(duration)}</dd>
-          </div>
-          <div>
-            <dt>Стоимость</dt>
-            <dd>{price ? formatPrice(price) : "Цена не указана"}</dd>
-          </div>
-          <div>
-            <dt>Источник</dt>
-            <dd>{APPOINTMENT_SOURCE_LABEL[appointment.source]}</dd>
-          </div>
-          <div>
-            <dt>Напоминание</dt>
-            <dd>
-              {appointment.reminderStatus
-                ? REMINDER_STATUS_LABEL[appointment.reminderStatus]
-                : "Нет данных"}
-            </dd>
-          </div>
-        </dl>
 
-        {mode === "note" ? (
-          <div className={styles.inlineForm}>
-            <Field label="Заметка администратора" htmlFor={`details-note-${appointment.id}`}>
-              <textarea
-                id={`details-note-${appointment.id}`}
-                rows={4}
-                maxLength={2000}
-                value={note}
-                autoFocus
-                onChange={(event) => setNote(event.target.value)}
-              />
-            </Field>
-            <div className={styles.inlineActions}>
-              <Button variant="primary" isBusy={isSaving} onClick={saveNote}>
-                Сохранить
-              </Button>
-              <Button variant="ghost" disabled={isSaving} onClick={() => setMode("idle")}>
-                Отмена
-              </Button>
+          {mode === "reschedule" ? (
+            <div className={styles.inlineForm}>
+              <Field label="Новая дата" htmlFor={`move-date-${appointment.id}`}>
+                <TextInput
+                  id={`move-date-${appointment.id}`}
+                  type="date"
+                  value={date}
+                  onChange={(event) => setDate(event.target.value)}
+                />
+              </Field>
+              <Field label="Новое время" htmlFor={`move-time-${appointment.id}`}>
+                <TextInput
+                  id={`move-time-${appointment.id}`}
+                  type="time"
+                  step={900}
+                  value={time}
+                  onChange={(event) => setTime(event.target.value)}
+                />
+              </Field>
+              <Field label="Врач" htmlFor={`move-staff-${appointment.id}`}>
+                <Select
+                  id={`move-staff-${appointment.id}`}
+                  value={staffId}
+                  onChange={(event) => setStaffId(event.target.value)}
+                >
+                  <option value="">Без врача</option>
+                  {staff
+                    .filter((item) => item.isActive)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {[item.lastName, item.firstName].filter(Boolean).join(" ")}
+                        {item.specialty ? ` — ${item.specialty}` : ""}
+                      </option>
+                    ))}
+                </Select>
+              </Field>
+              <div className={styles.inlineActions}>
+                <Button
+                  variant="primary"
+                  isBusy={isSaving}
+                  disabled={!date || !time}
+                  onClick={reschedule}
+                >
+                  Перенести запись
+                </Button>
+                <Button variant="ghost" disabled={isSaving} onClick={() => setMode("idle")}>
+                  Отмена
+                </Button>
+              </div>
             </div>
-          </div>
-        ) : null}
+          ) : null}
 
-        {mode === "reschedule" ? (
-          <div className={styles.inlineForm}>
-            <Field label="Новая дата" htmlFor={`move-date-${appointment.id}`}>
-              <TextInput
-                id={`move-date-${appointment.id}`}
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-              />
-            </Field>
-            <Field label="Новое время" htmlFor={`move-time-${appointment.id}`}>
-              <TextInput
-                id={`move-time-${appointment.id}`}
-                type="time"
-                step={900}
-                value={time}
-                onChange={(event) => setTime(event.target.value)}
-              />
-            </Field>
-            <Field label="Врач" htmlFor={`move-staff-${appointment.id}`}>
-              <Select
-                id={`move-staff-${appointment.id}`}
-                value={staffId}
-                onChange={(event) => setStaffId(event.target.value)}
-              >
-                <option value="">Без врача</option>
-                {staff
-                  .filter((item) => item.isActive)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {[item.lastName, item.firstName].filter(Boolean).join(" ")}
-                      {item.specialty ? ` — ${item.specialty}` : ""}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-            <div className={styles.inlineActions}>
-              <Button
-                variant="primary"
-                isBusy={isSaving}
-                disabled={!date || !time}
-                onClick={reschedule}
-              >
-                Перенести запись
-              </Button>
-              <Button variant="ghost" disabled={isSaving} onClick={() => setMode("idle")}>
-                Отмена
-              </Button>
+          {error ? <FormMessage tone="danger">{error}</FormMessage> : null}
+
+          {confirmCancel ? (
+            <div className={styles.cancelConfirm} role="alert">
+              <p>Отменить запись? Время снова станет доступно для пациентов.</p>
+              <div className={styles.inlineActions}>
+                <Button variant="danger" isBusy={isSaving} onClick={cancelAppointment}>
+                  Да, отменить
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={isSaving}
+                  onClick={() => setConfirmCancel(false)}
+                >
+                  Оставить
+                </Button>
+              </div>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
-        {mode === "idle" ? (
-          <div className={styles.noteBox}>
-            {appointment.notes || "Напоминание настроено. Заметок администратора нет."}
-          </div>
-        ) : null}
-
-        {error ? <FormMessage tone="danger">{error}</FormMessage> : null}
-
-        {confirmCancel ? (
-          <div className={styles.cancelConfirm} role="alert">
-            <p>Отменить запись? Время снова станет доступно для пациентов.</p>
-            <div className={styles.inlineActions}>
-              <Button variant="danger" isBusy={isSaving} onClick={cancelAppointment}>
-                Да, отменить
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={isSaving}
-                onClick={() => setConfirmCancel(false)}
-              >
-                Оставить
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
+        {/*
+          Действия закреплены внизу шторки, а не в конце прокрутки: карточка с
+          заметкой уезжает под экран, и «Перенести» пришлось бы искать
+          прокруткой в момент, когда пациент ждёт ответа.
+        */}
         {!confirmCancel && mode === "idle" ? (
           <div className={styles.detailsActions}>
+            {canChangeTime ? (
+              <Button
+                variant="primary"
+                className={styles.detailsActionWide}
+                onClick={() => setMode("reschedule")}
+              >
+                Перенести
+              </Button>
+            ) : null}
             <Button
-              variant="primary"
+              className={canChangeTime ? undefined : styles.detailsActionWide}
               icon={<Pencil size={16} aria-hidden="true" />}
               onClick={() => setMode("note")}
             >
               Изменить
             </Button>
-            {canChangeTime ? (
-              <Button onClick={() => setMode("reschedule")}>Перенести</Button>
-            ) : null}
             {canChangeTime ? (
               <Button variant="danger" onClick={() => setConfirmCancel(true)}>
                 Отменить
@@ -1246,8 +1454,8 @@ function AppointmentDetails({
             ) : null}
           </div>
         ) : null}
-      </div>
-    </aside>
+      </aside>
+    </>
   )
 }
 

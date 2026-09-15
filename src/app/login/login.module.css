@@ -2,73 +2,102 @@
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: var(--space-6);
+  /* Снизу больше, чем сверху: с открытой клавиатурой форма всплывает вверх, и
+     запас снизу не даёт кнопке «Войти» упереться в её край. */
+  padding: var(--space-6) var(--space-5) 48px;
+  padding-bottom: calc(48px + env(safe-area-inset-bottom));
   background: var(--color-canvas);
 }
 
-.card {
+.panel {
   width: 100%;
   max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.brandName {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--color-text);
+}
+
+.brandLine {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+
+.card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
-  padding: var(--space-8);
+  padding: var(--space-5);
 }
 
-.brand {
-  font-size: 1.25rem;
-  font-weight: 650;
-  color: var(--color-text);
-  margin: 0 0 var(--space-2);
-}
-
-.hint {
-  margin: 0 0 var(--space-6);
-  color: var(--color-text-muted);
-  font-size: 0.875rem;
-  line-height: 1.5;
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 
 .field {
-  display: block;
-  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .label {
-  display: block;
-  margin-bottom: var(--space-2);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 550;
-  color: var(--color-text-muted);
+  color: var(--color-text);
 }
 
-.input {
+.input,
+.inputInvalid {
   width: 100%;
   min-height: var(--tap-target);
-  padding: 0 var(--space-3);
+  padding: 10px var(--space-3);
+  /* 16px обязательны: на меньшем размере Safari на iPhone масштабирует всю
+     страницу, как только поле получает фокус. */
   font: inherit;
+  font-size: 16px;
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 
-.input:focus-visible {
+.inputInvalid {
+  border-color: var(--color-danger);
+}
+
+.input:focus-visible,
+.inputInvalid:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
 
 .submit {
   width: 100%;
-  min-height: var(--tap-target);
-  margin-top: var(--space-2);
+  min-height: 48px;
   font: inherit;
   font-weight: 600;
   color: var(--color-on-accent);
   background: var(--color-accent);
   border: 1px solid var(--color-accent);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
@@ -81,25 +110,52 @@
   cursor: progress;
 }
 
-.error {
-  margin: 0 0 var(--space-4);
+/* Ошибка — словами и рамкой, а не одним цветом: иначе дальтоник и человек с
+   выключенным цветом видят просто неработающую кнопку. */
+.fieldError {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--color-danger);
+}
+
+.fieldErrorIcon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.banner {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   padding: var(--space-3);
   font-size: 0.875rem;
+  line-height: 1.4;
   color: var(--color-danger);
   background: var(--color-danger-soft);
+  border: 1px solid #eec7c4;
   border-radius: var(--radius-md);
 }
 
-.setup {
-  margin: var(--space-6) 0 0;
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-border);
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  color: var(--color-text-muted);
+.bannerIcon {
+  flex: none;
+  margin-top: 2px;
 }
 
-.setup code {
+.note {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--color-text-subtle);
+  text-wrap: pretty;
+}
+
+.note code {
   display: inline-block;
   padding: 2px 6px;
   background: var(--color-surface-muted);

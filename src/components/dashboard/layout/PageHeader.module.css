@@ -32,9 +32,25 @@
   .header {
     flex-direction: column;
     align-items: stretch;
+    margin-bottom: var(--space-4);
   }
 
   .title {
     font-size: 21px;
+  }
+
+  /*
+   * Описание раздела на телефоне не читают: его роль выполняют заголовки
+   * блоков ниже, а две строки по 15 px стоили экрану целого элемента списка.
+   * Текст остаётся в разметке — скринридер его по-прежнему произносит.
+   */
+  .description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
