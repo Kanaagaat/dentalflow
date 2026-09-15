@@ -1,5 +1,5 @@
 import { dentalRepository } from "@/lib/data/repository";
-import { PRIMARY_CLINIC_ID, SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
+import { PRIMARY_CLINIC_ID, agentSandboxClinicId, sandboxSourceClinicId } from "@/lib/data/clinic";
 import type { Appointment } from "@/lib/domain-types";
 
 /**
@@ -32,18 +32,20 @@ export interface SandboxSummary {
  */
 export async function prepareAgentSandbox(
   clearActivity: boolean,
+  sourceClinicId = PRIMARY_CLINIC_ID,
 ): Promise<SandboxSummary> {
+  const sandboxId = agentSandboxClinicId(sourceClinicId);
   const [clinic, settings, services, availability, exceptions, staff] =
     await Promise.all([
-      dentalRepository.getClinic(PRIMARY_CLINIC_ID),
-      dentalRepository.getAgentSettings(PRIMARY_CLINIC_ID),
-      dentalRepository.listServices(PRIMARY_CLINIC_ID),
-      dentalRepository.listAvailability(PRIMARY_CLINIC_ID),
-      dentalRepository.listAvailabilityExceptions(PRIMARY_CLINIC_ID),
-      dentalRepository.listStaff(PRIMARY_CLINIC_ID),
+      dentalRepository.getClinic(sourceClinicId),
+      dentalRepository.getAgentSettings(sourceClinicId),
+      dentalRepository.listServices(sourceClinicId),
+      dentalRepository.listAvailability(sourceClinicId),
+      dentalRepository.listAvailabilityExceptions(sourceClinicId),
+      dentalRepository.listStaff(sourceClinicId),
     ]);
 
-  await dentalRepository.resetSandbox(SANDBOX_CLINIC_ID, clinic, settings, {
+  await dentalRepository.resetSandbox(sandboxId, clinic, settings, {
     clearActivity,
   });
 
@@ -54,19 +56,19 @@ export async function prepareAgentSandbox(
   // глобальный, а не составной с клиникой, и копия с исходным id упиралась бы
   // в строку рабочей клиники.
   for (const service of services) {
-    await dentalRepository.upsertService(SANDBOX_CLINIC_ID, {
+    await dentalRepository.upsertService(sandboxId, {
       ...service,
       id: `sandbox_${service.id}`,
-      clinicId: SANDBOX_CLINIC_ID,
+      clinicId: sandboxId,
     });
   }
   // Сотрудники копируются после услуг: их услуги ссылаются на строки, которые
   // предыдущий цикл только что создал, и идентификаторы услуг тоже с префиксом.
   for (const member of staff) {
-    await dentalRepository.upsertStaff(SANDBOX_CLINIC_ID, {
+    await dentalRepository.upsertStaff(sandboxId, {
       ...member,
       id: `sandbox_${member.id}`,
-      clinicId: SANDBOX_CLINIC_ID,
+      clinicId: sandboxId,
       services: member.services.map((rate) => ({
         ...rate,
         serviceId: `sandbox_${rate.serviceId}`,
@@ -74,17 +76,17 @@ export async function prepareAgentSandbox(
     });
   }
   for (const rule of availability) {
-    await dentalRepository.upsertAvailabilityByDay(SANDBOX_CLINIC_ID, {
+    await dentalRepository.upsertAvailabilityByDay(sandboxId, {
       ...rule,
       id: `sandbox_${rule.id}`,
-      clinicId: SANDBOX_CLINIC_ID,
+      clinicId: sandboxId,
     });
   }
   for (const exception of exceptions) {
-    await dentalRepository.upsertAvailabilityException(SANDBOX_CLINIC_ID, {
+    await dentalRepository.upsertAvailabilityException(sandboxId, {
       ...exception,
       id: `sandbox_${exception.id}`,
-      clinicId: SANDBOX_CLINIC_ID,
+      clinicId: sandboxId,
     });
   }
 
@@ -109,19 +111,20 @@ export async function prepareAgentSandbox(
  * и врач, а данные настоящих пациентов агенту песочницы ни к чему.
  */
 export async function listBusyAppointments(clinicId: string): Promise<Appointment[]> {
-  if (clinicId !== SANDBOX_CLINIC_ID) {
+  const sourceClinicId = sandboxSourceClinicId(clinicId);
+  if (!sourceClinicId) {
     return dentalRepository.listAppointments(clinicId);
   }
   const [own, real] = await Promise.all([
-    dentalRepository.listAppointments(SANDBOX_CLINIC_ID),
-    dentalRepository.listAppointments(PRIMARY_CLINIC_ID),
+    dentalRepository.listAppointments(clinicId),
+    dentalRepository.listAppointments(sourceClinicId),
   ]);
   const occupied = real
     .filter((item) => item.status === "confirmed")
     .map((item): Appointment => ({
       ...item,
       id: `sandbox_busy_${item.id}`,
-      clinicId: SANDBOX_CLINIC_ID,
+      clinicId,
       // Врачи в песочнице скопированы с тем же префиксом, что и здесь.
       staffId: item.staffId ? `sandbox_${item.staffId}` : null,
       patientName: "",
@@ -132,9 +135,9 @@ export async function listBusyAppointments(clinicId: string): Promise<Appointmen
 }
 
 /** Есть ли уже готовая песочница. */
-export async function sandboxExists(): Promise<boolean> {
+export async function sandboxExists(sourceClinicId = PRIMARY_CLINIC_ID): Promise<boolean> {
   try {
-    await dentalRepository.getClinic(SANDBOX_CLINIC_ID);
+    await dentalRepository.getClinic(agentSandboxClinicId(sourceClinicId));
     return true;
   } catch {
     return false;

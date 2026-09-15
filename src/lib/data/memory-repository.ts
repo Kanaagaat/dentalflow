@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { emptyClinicData, type ClinicData } from "@/lib/data/defaults";
 import { formatPhone, isDialablePhone, phoneKey } from "@/lib/data/phone";
 import { assertBirthDate } from "@/lib/data/birth-date";
-import { SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
+import { PRIMARY_CLINIC_ID, agentSandboxClinicId } from "@/lib/data/clinic";
 import type {
   AgentSettings,
   Appointment,
@@ -75,8 +75,8 @@ function cloneStaff(staff: StaffMember): StaffMember {
  * Проверка стоит в обеих реализациях, а не в вызывающем коде: сюда приходит
  * идентификатор из запроса, и опечатка в нём иначе унесла бы рабочую клинику.
  */
-export function assertSandbox(clinicId: string): void {
-  if (clinicId !== SANDBOX_CLINIC_ID) {
+export function assertSandbox(clinicId: string, sourceClinicId = PRIMARY_CLINIC_ID): void {
+  if (clinicId !== agentSandboxClinicId(sourceClinicId)) {
     throw new Error("Очистка разрешена только для клиники-песочницы");
   }
 }
@@ -702,7 +702,7 @@ export class MemoryDentalRepository implements DentalRepository {
     settings: AgentSettings,
     options: { clearActivity: boolean },
   ): Promise<void> {
-    assertSandbox(clinicId);
+    assertSandbox(clinicId, clinic.id);
     const data = state();
 
     data.services = data.services.filter((item) => item.clinicId !== clinicId);

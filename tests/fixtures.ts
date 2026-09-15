@@ -334,13 +334,13 @@ export function installDemoClinic(): ClinicData {
  * Возвращает значение заголовка `Cookie`: обработчики читают сессию из запроса,
  * поэтому проверять их можно как обычные функции, без контекста запроса Next.
  */
-export async function signedInCookie(): Promise<string> {
+export async function signedInCookie(clinicId = PRIMARY_CLINIC_ID): Promise<string> {
   const store = authStore();
-  const email = "owner@dentalflow.test";
+  const email = clinicId === PRIMARY_CLINIC_ID ? "owner@dentalflow.test" : `${clinicId}@dentalflow.test`;
   const user =
     (await store.findUserByEmail(email)) ??
     (await store.createUser({
-      clinicId: PRIMARY_CLINIC_ID,
+      clinicId,
       email,
       passwordHash: await hashPassword("тестовый-пароль-12345"),
     }));

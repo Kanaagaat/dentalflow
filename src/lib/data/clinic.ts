@@ -20,3 +20,22 @@ export const PRIMARY_CLINIC_ID = "clinic_main";
  * реальный слот в календаре и добавляла выдуманного пациента в список диалогов.
  */
 export const SANDBOX_CLINIC_ID = "clinic_sandbox";
+
+const SANDBOX_PREFIX = `${SANDBOX_CLINIC_ID}__`;
+
+/** Each clinic tests its own catalogue; preserve the original sandbox ID. */
+export function agentSandboxClinicId(sourceClinicId: string): string {
+  if (!sourceClinicId || sandboxSourceClinicId(sourceClinicId)) {
+    throw new Error("Песочницу нельзя использовать как исходную клинику");
+  }
+  return sourceClinicId === PRIMARY_CLINIC_ID
+    ? SANDBOX_CLINIC_ID
+    : `${SANDBOX_PREFIX}${sourceClinicId}`;
+}
+
+export function sandboxSourceClinicId(clinicId: string): string | null {
+  if (clinicId === SANDBOX_CLINIC_ID) return PRIMARY_CLINIC_ID;
+  return clinicId.startsWith(SANDBOX_PREFIX) && clinicId.length > SANDBOX_PREFIX.length
+    ? clinicId.slice(SANDBOX_PREFIX.length)
+    : null;
+}

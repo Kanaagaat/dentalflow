@@ -261,7 +261,7 @@ export interface DentalRepository {
    * два одновременных вызова иначе сталкиваются на первичном ключе.
    *
    * Обе реализации обязаны отказать для любого идентификатора, кроме
-   * `SANDBOX_CLINIC_ID` — иначе опечатка в аргументе стирает рабочую клинику.
+   * `agentSandboxClinicId(clinic.id)` — иначе опечатка стирает другую клинику.
    */
   resetSandbox(
     clinicId: string,

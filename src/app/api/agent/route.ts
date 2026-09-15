@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { processPatientMessage } from "@/lib/agent/process-message";
-import { SANDBOX_CLINIC_ID } from "@/lib/data/clinic";
+import { agentSandboxClinicId } from "@/lib/data/clinic";
 import { prepareAgentSandbox, sandboxExists } from "@/lib/agent/sandbox";
 import { requireSession } from "@/lib/auth/guard";
 
@@ -26,7 +26,7 @@ const requestSchema = z.object({
  * сообщение, и увидеть настоящие ответы агента было бы невозможно.
  */
 export async function POST(request: Request) {
-  const { denied } = await requireSession(request);
+  const { user, denied } = await requireSession(request);
   if (denied) return denied;
 
   let body: unknown;
@@ -49,10 +49,10 @@ export async function POST(request: Request) {
 
   // Страница обычно готовит песочницу сама; эта ветка страхует прямой вызов
   // endpoint'а и первое сообщение после того, как песочницу кто-то удалил.
-  if (!(await sandboxExists())) await prepareAgentSandbox(false);
+  if (!(await sandboxExists(user.clinicId))) await prepareAgentSandbox(false, user.clinicId);
 
   const reply = await processPatientMessage({
-    clinicId: SANDBOX_CLINIC_ID,
+    clinicId: agentSandboxClinicId(user.clinicId),
     runtimeMode: "automatic",
     ...parsed.data,
   });

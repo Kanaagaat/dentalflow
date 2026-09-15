@@ -147,6 +147,26 @@ test("основной обработчик не позволяет модели
   assert.match(reply.text, /напишите нужную услугу/i);
 });
 
+test("запрос записи с услугой всегда создаёт черновик даже при настроенной модели", async () => {
+  process.env.AI_GATEWAY_API_KEY = "test-key";
+  const reply = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId: "test_deterministic_booking",
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться на консультацию",
+  });
+
+  assert.ok(reply.slots?.[0]);
+  assert.equal(reply.handoff, false);
+  assert.match(reply.text, /номер подходящего варианта/i);
+  const conversation = await dentalRepository.getConversation(
+    PRIMARY_CLINIC_ID,
+    "test_deterministic_booking",
+  );
+  assert.equal(conversation?.bookingDraft?.serviceId, "service_consultation");
+});
+
 test("цена отсутствующей чистки не превращается в общий прайс", async () => {
   const reply = await createSafeFallbackReply(
     PRIMARY_CLINIC_ID,

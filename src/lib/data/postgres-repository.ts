@@ -1448,7 +1448,7 @@ export class PostgresDentalRepository implements DentalRepository {
     settings: AgentSettings,
     options: { clearActivity: boolean },
   ): Promise<void> {
-    assertSandbox(clinicId);
+    assertSandbox(clinicId, clinic.id);
     await transaction(async (client) => {
       // Две вкладки с открытой страницей проверки готовят песочницу
       // одновременно. Блокировка выстраивает их в очередь, иначе один вызов
@@ -1506,24 +1506,45 @@ export class PostgresDentalRepository implements DentalRepository {
         ],
       );
 
-      // Справочные данные всегда перезаписываются копией из рабочей клиники,
-      // поэтому удалённая там услуга не остаётся жить в проверке.
+      // При полном сбросе сначала удаляем активность: запись ссылается на услугу
+      // внешним ключом и не даст удалить каталог в обратном порядке.
+      if (options.clearActivity) {
+        // Сообщения уходят каскадом вместе с диалогами.
+        await client.query(`delete from conversations where clinic_id = $1`, [clinicId]);
+        await client.query(`delete from appointments where clinic_id = $1`, [clinicId]);
+      }
+
+      // Справочные данные всегда перезаписываются копией из рабочей клиники.
       // Сотрудники удаляются перед услугами: их услуги и расписание уходят
-      // каскадом, а записи на приём остаются с пустым staff_id.
+      // каскадом, а сохранённые записи остаются с пустым staff_id.
       await client.query(`delete from staff where clinic_id = $1`, [clinicId]);
-      await client.query(`delete from services where clinic_id = $1`, [clinicId]);
+      if (options.clearActivity) {
+        await client.query(`delete from services where clinic_id = $1`, [clinicId]);
+      } else {
+        // При обычном открытии страницы тестовые записи сохраняются. Старую
+        // услугу, на которую уже записывались, нельзя удалить из-за внешнего
+        // ключа: выключаем весь прежний каталог, удаляем только неиспользуемое,
+        // а prepareAgentSandbox следом вернёт актуальные услуги как активные.
+        await client.query(`update services set is_active = false where clinic_id = $1`, [
+          clinicId,
+        ]);
+        await client.query(
+          `delete from services as service
+           where service.clinic_id = $1
+             and not exists (
+               select 1 from appointments as appointment
+               where appointment.clinic_id = $1
+                 and appointment.service_id = service.id
+             )`,
+          [clinicId],
+        );
+      }
       await client.query(`delete from availability_rules where clinic_id = $1`, [
         clinicId,
       ]);
       await client.query(`delete from availability_exceptions where clinic_id = $1`, [
         clinicId,
       ]);
-
-      if (options.clearActivity) {
-        // Сообщения уходят каскадом вместе с диалогами.
-        await client.query(`delete from conversations where clinic_id = $1`, [clinicId]);
-        await client.query(`delete from appointments where clinic_id = $1`, [clinicId]);
-      }
     });
   }
 

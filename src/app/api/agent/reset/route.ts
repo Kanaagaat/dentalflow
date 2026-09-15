@@ -14,15 +14,15 @@ export const runtime = "nodejs";
  * созданные во время предыдущей проверки.
  */
 export async function GET(request: Request) {
-  const { denied } = await requireSession(request);
+  const { user, denied } = await requireSession(request);
   if (denied) return denied;
 
-  return NextResponse.json(await prepareAgentSandbox(false));
+  return NextResponse.json(await prepareAgentSandbox(false, user.clinicId));
 }
 
 export async function POST(request: Request) {
-  const { denied } = await requireSession(request);
+  const { user, denied } = await requireSession(request);
   if (denied) return denied;
 
-  return NextResponse.json(await prepareAgentSandbox(true));
+  return NextResponse.json(await prepareAgentSandbox(true, user.clinicId));
 }

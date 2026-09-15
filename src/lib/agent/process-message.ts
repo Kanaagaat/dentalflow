@@ -222,12 +222,14 @@ const BOOKING_DRAFT_TTL_MS = 2 * 60 * 60_000;
 /** Сколько прошлых реплик пациента видит проверка на инъекции. */
 const GUARD_HISTORY_LIMIT = 8;
 
-async function isGenericBookingRequest(clinicId: string, message: string): Promise<boolean> {
+function isBookingRequest(message: string): boolean {
   if (isAppointmentCancelIntent(message) || isAppointmentRescheduleIntent(message)) return false;
   const normalized = normalizePatientMessage(message).canonical;
-  if (!/(?:запис\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized)) {
-    return false;
-  }
+  return /(?:запис\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized);
+}
+
+async function isGenericBookingRequest(clinicId: string, message: string): Promise<boolean> {
+  if (!isBookingRequest(message)) return false;
   const services = await dentalRepository.listServices(clinicId);
   return !matchServiceByText(message, services);
 }
@@ -1047,6 +1049,13 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       } else if (await isGenericBookingRequest(input.clinicId, input.message)) {
         // Не позволяем модели угадывать услугу из старой переписки или позиции
         // в каталоге. Сначала пациент сам выбирает, на что записывается.
+        reply = await createSafeFallbackReply(input.clinicId, input.message);
+      } else if (isBookingRequest(input.message)) {
+        // Поиск слотов и создание черновика не должны зависеть от того, вызовет
+        // ли модель инструмент в этот раз. Один и тот же запрос раньше то
+        // показывал время, то спрашивал день без сохранения черновика, поэтому
+        // ответ «1» уже не к чему было привязать. Детерминированная ветка
+        // учитывает день/время из фразы и всегда заводит проверяемый черновик.
         reply = await createSafeFallbackReply(input.clinicId, input.message);
       } else if (isAIModelConfigured()) {
         reply = await generateModelReply(input, conversation, guard.action);
