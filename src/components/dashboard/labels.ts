@@ -50,12 +50,16 @@ export const MESSAGE_SENDER_LABEL: Record<MessageSender, string> = {
 
 export const MESSAGE_DELIVERY_LABEL: Record<MessageDeliveryStatus, string> = {
   sent: "Отправлено в WhatsApp",
+  delivered: "Доставлено",
+  read: "Прочитано",
   failed: "Не доставлено",
   draft: "Черновик, не отправлен",
 }
 
 export const MESSAGE_DELIVERY_TONE: Record<MessageDeliveryStatus, Tone> = {
   sent: "success",
+  delivered: "success",
+  read: "success",
   failed: "danger",
   draft: "warning",
 }

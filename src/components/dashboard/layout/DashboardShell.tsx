@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
   Bot,
+  ChartNoAxesCombined,
   Building2,
   CalendarCog,
   CalendarDays,
@@ -58,6 +59,12 @@ const NAV_ITEMS: readonly NavItem[] = [
     href: "/dashboard/patients",
     label: "Пациенты",
     icon: Users,
+    exact: false,
+  },
+  {
+    href: "/dashboard/usage",
+    label: "Использование",
+    icon: ChartNoAxesCombined,
     exact: false,
   },
   {

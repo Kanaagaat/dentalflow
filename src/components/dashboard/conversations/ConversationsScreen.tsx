@@ -54,6 +54,8 @@ const THREAD_REFRESH_MS = 5_000
 
 const DELIVERY_ICON: Record<MessageDeliveryStatus, ReactNode> = {
   sent: <Check size={13} aria-hidden="true" />,
+  delivered: <Check size={13} aria-hidden="true" />,
+  read: <Check size={13} aria-hidden="true" />,
   failed: <TriangleAlert size={13} aria-hidden="true" />,
   draft: <FileText size={13} aria-hidden="true" />,
 }

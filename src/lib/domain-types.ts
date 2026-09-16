@@ -178,7 +178,12 @@ export interface Appointment {
  * двух: Meta отклонила отправку или агент работает в режиме черновиков — и то,
  * и другое должно быть видно прямо в диалоге, а не только в логах.
  */
-export type MessageDeliveryStatus = "sent" | "failed" | "draft";
+export type MessageDeliveryStatus =
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed"
+  | "draft";
 
 export interface Message {
   id: string;
@@ -186,6 +191,8 @@ export interface Message {
   conversationId: string;
   role: "patient" | "agent" | "staff";
   body: string;
+  /** Напоминание видно в диалоге, но не считается ответом агента в тарифе. */
+  kind?: "conversation_reply" | "reminder";
   createdAt: string;
   externalId?: string;
   /** Provider message ID this agent reply was generated for. */

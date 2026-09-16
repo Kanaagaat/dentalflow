@@ -13,6 +13,8 @@ import { dentalRepository } from "@/lib/data/repository";
 import type { AgentSettings, MessageDeliveryStatus } from "@/lib/domain-types";
 import { sendWhatsAppText, type WhatsAppDeliveryResult } from "@/lib/whatsapp/meta";
 import { primaryChannel } from "@/lib/whatsapp/channels";
+import { registerOutboundWhatsApp } from "@/lib/usage/repository";
+import type { WhatsAppCategory } from "@/lib/usage/types";
 
 export interface DeliveryOutcome {
   status: MessageDeliveryStatus;
@@ -64,6 +66,8 @@ export async function recordDeliveryResult(input: {
   conversationId: string;
   messageId: string;
   delivery: WhatsAppDeliveryResult;
+  phoneNumberId?: string;
+  categoryHint?: WhatsAppCategory;
 }): Promise<DeliveryOutcome> {
   const outcome: DeliveryOutcome = input.delivery.sent
     ? { status: "sent", error: null }
@@ -74,6 +78,17 @@ export async function recordDeliveryResult(input: {
     input.messageId,
     outcome,
   );
+  if (input.delivery.sent && input.delivery.wamid && input.phoneNumberId) {
+    await registerOutboundWhatsApp({
+      clinicId: input.clinicId,
+      wamid: input.delivery.wamid,
+      phoneNumberId: input.phoneNumberId,
+      localMessageId: input.messageId,
+      conversationId: input.conversationId,
+      categoryHint: input.categoryHint ?? "service",
+      sentAt: new Date().toISOString(),
+    });
+  }
   return outcome;
 }
 
@@ -106,8 +121,12 @@ export async function deliverMessage(input: {
   );
   // Meta повторяет доставку webhook при любой заминке. Второй раз то же
   // сообщение пациенту не уходит.
-  if (existing?.deliveryStatus === "sent") {
-    return { status: "sent", error: null };
+  if (
+    existing?.deliveryStatus === "sent" ||
+    existing?.deliveryStatus === "delivered" ||
+    existing?.deliveryStatus === "read"
+  ) {
+    return { status: existing.deliveryStatus, error: null };
   }
 
   if (!isDialablePhone(input.to)) {
@@ -151,5 +170,10 @@ export async function deliverMessage(input: {
     phoneNumberId,
     channel?.accessToken ?? undefined,
   );
-  return await recordDeliveryResult({ ...input, delivery });
+  return await recordDeliveryResult({
+    ...input,
+    delivery,
+    phoneNumberId,
+    categoryHint: "service",
+  });
 }

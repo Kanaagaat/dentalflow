@@ -3,6 +3,7 @@ import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
 import {
   extractOutgoingEchoes,
+  extractStatusEvents,
   extractTextMessages,
   getWhatsAppRuntimeStatus,
   isRetryableWhatsAppFailure,
@@ -13,6 +14,7 @@ import {
 import { resolveChannel, type WhatsAppChannel } from "@/lib/whatsapp/channels";
 import { runWhatsAppSingleFlight } from "@/lib/whatsapp/single-flight";
 import { recordDeliveryResult, recordDraft } from "@/lib/whatsapp/delivery";
+import { recordWhatsappStatusEvent } from "@/lib/usage/repository";
 
 export const runtime = "nodejs";
 
@@ -47,6 +49,7 @@ export async function POST(request: Request) {
 
   const incoming = extractTextMessages(payload);
   const echoes = extractOutgoingEchoes(payload);
+  const statuses = extractStatusEvents(payload);
 
   // Meta шлёт номера всех клиник в один вебхук и различает их только полем
   // `phone_number_id`. Клиника берётся из реестра каналов по нему, а не из
@@ -82,6 +85,23 @@ export async function POST(request: Request) {
   let humanReplies = 0;
   let hasRetryableDeliveryFailure = false;
   let lastMode: string | null = null;
+
+  // Delivery statuses не используют clinic_id из payload. Владельца события
+  // определяет только phone_number_id из нашего реестра каналов; WAMID затем
+  // дополнительно связывается с исходящим сообщением той же клиники.
+  for (const status of statuses) {
+    const channel = await channelFor(status.phoneNumberId);
+    if (!channel) {
+      skipped += 1;
+      continue;
+    }
+    const recorded = await recordWhatsappStatusEvent({
+      clinicId: channel.clinicId,
+      ...status,
+    });
+    if (recorded.inserted) processed += 1;
+    else skipped += 1;
+  }
 
   // Эхо разбирается раньше входящих сообщений: если в том же пакете лежит и
   // ответ сотрудника, и следующая реплика пациента, агент должен увидеть диалог
@@ -206,6 +226,8 @@ export async function POST(request: Request) {
               conversationId,
               messageId: replyMessage.id,
               delivery: alreadyDelivered ? { sent: true } : delivery,
+              phoneNumberId: channel.phoneNumberId,
+              categoryHint: "service",
             });
             // Постоянный отказ — это потерянное обращение: диалог уходит
             // человеку. Временный отказ Meta повторит сама.
@@ -249,6 +271,7 @@ export async function POST(request: Request) {
     processed,
     skipped,
     humanReplies,
+    statusEvents: statuses.length,
     clinics: settingsByClinic.size,
     mode: lastMode,
   });

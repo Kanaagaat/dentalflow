@@ -170,6 +170,7 @@ interface MessageRow {
   reply_delivered_at: Date | null;
   delivery_status: Message["deliveryStatus"] | null;
   delivery_error: string | null;
+  message_kind: NonNullable<Message["kind"]>;
   created_at: Date;
 }
 
@@ -316,6 +317,7 @@ function toMessage(row: MessageRow): Message {
   if (row.reply_delivered_at) message.replyDeliveredAt = iso(row.reply_delivered_at);
   if (row.delivery_status) message.deliveryStatus = row.delivery_status;
   if (row.delivery_error !== null) message.deliveryError = row.delivery_error;
+  if (row.message_kind === "reminder") message.kind = "reminder";
   return message;
 }
 
@@ -447,7 +449,8 @@ const CONVERSATION_COLUMNS = `id, clinic_id, patient_name, phone_masked, status,
   intent, unread_count, handoff_reason, booking_draft, last_message_at`;
 
 const MESSAGE_COLUMNS = `id, clinic_id, conversation_id, role, body, external_id,
-  reply_to_external_id, reply_delivered_at, delivery_status, delivery_error, created_at`;
+  reply_to_external_id, reply_delivered_at, delivery_status, delivery_error,
+  message_kind, created_at`;
 
 /** Код нарушения исключающего ограничения в Postgres. */
 const EXCLUSION_VIOLATION = "23P01";
@@ -1201,8 +1204,8 @@ export class PostgresDentalRepository implements DentalRepository {
       const inserted = await client.query<MessageRow>(
         `insert into messages (id, clinic_id, conversation_id, role, body, external_id,
                                reply_to_external_id, reply_delivered_at,
-                               delivery_status, delivery_error)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                               delivery_status, delivery_error, message_kind)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          returning ${MESSAGE_COLUMNS}`,
         [
           randomUUID(),
@@ -1215,6 +1218,7 @@ export class PostgresDentalRepository implements DentalRepository {
           message.replyDeliveredAt ?? null,
           message.deliveryStatus ?? null,
           message.deliveryError ?? null,
+          message.kind ?? "conversation_reply",
         ],
       );
 

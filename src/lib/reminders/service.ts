@@ -11,6 +11,8 @@ import {
   primaryChannel,
   type WhatsAppChannel,
 } from "@/lib/whatsapp/channels";
+import { registerOutboundWhatsApp } from "@/lib/usage/repository";
+import type { Message } from "@/lib/domain-types";
 
 export async function findDueAppointmentReminders(clinicId: string, now = new Date()) {
   const settings = await dentalRepository.getAgentSettings(clinicId);
@@ -59,18 +61,19 @@ async function recordSentReminder(
   patientName: string,
   patientPhone: string,
   body: string,
-): Promise<void> {
+): Promise<Message | null> {
   const conversationId = conversationIdFor(patientPhone);
-  if (!conversationId) return;
+  if (!conversationId) return null;
   await dentalRepository.ensureConversation(
     clinicId,
     conversationId,
     patientName,
     phoneKey(patientPhone),
   );
-  await dentalRepository.addMessage(clinicId, conversationId, {
+  return dentalRepository.addMessage(clinicId, conversationId, {
     role: "agent",
     body,
+    kind: "reminder",
     deliveryStatus: "sent",
   });
 }
@@ -139,6 +142,7 @@ export async function sendDueAppointmentReminders(
       bodyParameters: [appointment.patientName, clinic.name, dateTime],
       accessToken: active.accessToken ?? undefined,
     });
+    let categoryHint: "utility" | "service" = "utility";
 
     // Шаблон — единственный способ написать первым, но он же единственная
     // точка отказа: пока Meta его не одобрила, переименовала или приостановила,
@@ -157,17 +161,31 @@ export async function sendDueAppointmentReminders(
         active.phoneNumberId,
         active.accessToken ?? undefined,
       );
-      if (inWindow.sent) delivery = inWindow;
+      if (inWindow.sent) {
+        delivery = inWindow;
+        categoryHint = "service";
+      }
     }
 
     if (delivery.sent) {
       await dentalRepository.markReminderSent(clinicId, appointment.id, now.toISOString());
-      await recordSentReminder(
+      const message = await recordSentReminder(
         clinicId,
         appointment.patientName,
         appointment.patientPhone,
         reminderText(appointment.patientName, clinic.name, dateTime),
       );
+      if (delivery.wamid) {
+        await registerOutboundWhatsApp({
+          clinicId,
+          wamid: delivery.wamid,
+          phoneNumberId: active.phoneNumberId,
+          localMessageId: message?.id ?? null,
+          conversationId: message?.conversationId ?? null,
+          categoryHint,
+          sentAt: now.toISOString(),
+        });
+      }
     }
     results.push({ appointmentId: appointment.id, ...delivery });
   }

@@ -24,6 +24,7 @@ import type {
   StaffMember,
 } from "@/lib/domain-types";
 import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
+import { resetUsageMemoryStore } from "@/lib/usage/repository";
 
 
 function isoWithOffset(days: number, time: string): string {
@@ -325,6 +326,7 @@ export function demoStaff(patch: Partial<StaffMember> = {}): StaffMember {
 
 /** Ставит демо-клинику в in-memory хранилище. Вызывается из `beforeEach`. */
 export function installDemoClinic(): ClinicData {
+  resetUsageMemoryStore();
   return resetMemoryStore(demoClinicData());
 }
 

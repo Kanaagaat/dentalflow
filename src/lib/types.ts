@@ -185,7 +185,7 @@ export interface ConversationSummary {
 
 export type MessageSender = "patient" | "agent" | "staff" | "system"
 
-export type MessageDeliveryStatus = "sent" | "failed" | "draft"
+export type MessageDeliveryStatus = "sent" | "delivered" | "read" | "failed" | "draft"
 
 export interface MessageDelivery {
   status: MessageDeliveryStatus

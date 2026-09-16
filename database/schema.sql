@@ -270,6 +270,8 @@ create table if not exists messages (
   reply_delivered_at    timestamptz,
   delivery_status       text check (delivery_status in ('sent', 'failed', 'draft')),
   delivery_error        text,
+  message_kind          text not null default 'conversation_reply'
+    check (message_kind in ('conversation_reply', 'reminder')),
   created_at            timestamptz not null default now(),
   foreign key (clinic_id, conversation_id) references conversations (clinic_id, id) on delete cascade
 );
@@ -279,6 +281,17 @@ create unique index if not exists messages_external_id_key
   on messages (clinic_id, external_id) where external_id is not null;
 create index if not exists messages_reply_to_idx
   on messages (clinic_id, reply_to_external_id) where reply_to_external_id is not null;
+
+-- Миграция существующей таблицы: напоминание — исходящее сообщение агента, но
+-- не ответ агента в тарифном usage. Новые ответы получают default.
+alter table messages add column if not exists message_kind text not null default 'conversation_reply';
+do $$
+begin
+  alter table messages add constraint messages_message_kind_check
+    check (message_kind in ('conversation_reply', 'reminder'));
+exception
+  when duplicate_object then null;
+end $$;
 
 create table if not exists audit_events (
   id          text primary key,
@@ -319,6 +332,133 @@ create table if not exists whatsapp_channels (
 );
 create index if not exists whatsapp_channels_clinic_idx
   on whatsapp_channels (clinic_id, created_at);
+
+-- Тариф клиники хранится отдельно от React-компонентов. Суммы — в тиынах,
+-- поэтому ни запись, ни дальнейшее суммирование не используют float.
+create table if not exists clinic_billing_settings (
+  clinic_id                 text primary key references clinics(id) on delete cascade,
+  plan_name                 text not null default 'DentalFlow Standard',
+  subscription_kzt_minor    bigint not null default 3990000 check (subscription_kzt_minor >= 0),
+  included_agent_replies    integer not null default 1500 check (included_agent_replies > 0),
+  overage_policy            text not null default 'soft_limit'
+    check (overage_policy in ('soft_limit', 'per_reply', 'hard_limit')),
+  updated_at                timestamptz not null default now()
+);
+
+-- Версии тарифов Meta. Цена хранится в миллионных долях исходной валюты:
+-- этого хватает для ставок меньше одного цента без numeric/float в приложении.
+create table if not exists provider_rate_cards (
+  id                        text primary key,
+  provider                  text not null check (provider in ('meta_whatsapp')),
+  category                  text not null
+    check (category in ('service', 'utility', 'marketing', 'authentication')),
+  currency                  text not null,
+  unit_price_micros         bigint not null check (unit_price_micros >= 0),
+  free_units_monthly        integer not null default 0 check (free_units_monthly >= 0),
+  market                    text,
+  effective_from            timestamptz not null,
+  effective_to              timestamptz,
+  created_at                timestamptz not null default now(),
+  check (effective_to is null or effective_to > effective_from)
+);
+create index if not exists provider_rate_cards_lookup_idx
+  on provider_rate_cards (provider, category, market, effective_from desc);
+
+-- Курс — тоже версия настройки. UI никогда не получает сам курс: только уже
+-- округлённую сумму и признак оценки.
+create table if not exists exchange_rates (
+  id                        text primary key,
+  base_currency             text not null,
+  quote_currency            text not null check (quote_currency = 'KZT'),
+  rate_micros               bigint not null check (rate_micros > 0),
+  effective_from            timestamptz not null,
+  effective_to              timestamptz,
+  source                    text not null,
+  created_at                timestamptz not null default now(),
+  check (effective_to is null or effective_to > effective_from)
+);
+create index if not exists exchange_rates_lookup_idx
+  on exchange_rates (base_currency, quote_currency, effective_from desc);
+
+-- WAMID из ответа Graph API связывает delivery webhook с конкретным исходящим
+-- сообщением. local_message_id пуст у системных отправок, которые не являются
+-- частью диалога; clinic_id остаётся обязательным в любом случае.
+create unique index if not exists messages_clinic_id_key on messages (clinic_id, id);
+create table if not exists whatsapp_outbound_messages (
+  clinic_id                 text not null references clinics(id) on delete cascade,
+  wamid                     text not null,
+  phone_number_id           text not null,
+  local_message_id          text,
+  category_hint             text not null default 'unknown'
+    check (category_hint in ('service', 'utility', 'marketing', 'authentication', 'unknown')),
+  sent_at                   timestamptz not null,
+  primary key (clinic_id, wamid),
+  foreign key (clinic_id, local_message_id)
+    references messages (clinic_id, id) on delete set null (local_message_id)
+);
+create index if not exists whatsapp_outbound_phone_idx
+  on whatsapp_outbound_messages (clinic_id, phone_number_id, sent_at);
+
+-- Неизвестный WAMID всё равно сохраняется для диагностики, но без строки в
+-- whatsapp_outbound_messages стоимость ему не начисляется. Уникальность по
+-- (clinic, WAMID, status) делает повтор webhook идемпотентным.
+create table if not exists whatsapp_usage_events (
+  id                        text primary key,
+  clinic_id                 text not null references clinics(id) on delete cascade,
+  wamid                     text not null,
+  phone_number_id           text not null,
+  status                    text not null check (status in ('sent', 'delivered', 'read', 'failed')),
+  category                  text not null default 'unknown'
+    check (category in ('service', 'utility', 'marketing', 'authentication', 'unknown')),
+  billable                  boolean,
+  occurred_at               timestamptz not null,
+  rate_card_id              text references provider_rate_cards(id),
+  source_currency           text,
+  original_amount_micros    bigint check (original_amount_micros >= 0),
+  exchange_rate_id          text references exchange_rates(id),
+  exchange_rate_micros      bigint check (exchange_rate_micros > 0),
+  amount_kzt_minor          bigint check (amount_kzt_minor >= 0),
+  calculated_at             timestamptz,
+  -- Только технические поля pricing/error из Meta; payload пациента сюда не пишется.
+  metadata                  jsonb not null default '{}',
+  created_at                timestamptz not null default now(),
+  unique (clinic_id, wamid, status),
+  check (jsonb_typeof(metadata) = 'object'),
+  check (octet_length(metadata::text) <= 4096)
+);
+create index if not exists whatsapp_usage_events_period_idx
+  on whatsapp_usage_events (clinic_id, occurred_at, status);
+
+-- Начальные версии из утверждённой бизнес-модели. До effective_from события
+-- намеренно останутся без цены; исторические записи после обновления ставки не
+-- меняются, потому что применённые rate/fx и сумма сохраняются в событии.
+insert into provider_rate_cards
+  (id, provider, category, currency, unit_price_micros, free_units_monthly,
+   market, effective_from)
+values
+  ('meta-kz-2026-10-service', 'meta_whatsapp', 'service', 'USD', 18000, 1000, 'KZ', '2026-10-01T00:00:00Z'),
+  ('meta-kz-2026-10-utility', 'meta_whatsapp', 'utility', 'USD', 18000, 0, 'KZ', '2026-10-01T00:00:00Z'),
+  ('meta-kz-2026-10-authentication', 'meta_whatsapp', 'authentication', 'USD', 18000, 0, 'KZ', '2026-10-01T00:00:00Z'),
+  ('meta-kz-2026-10-marketing', 'meta_whatsapp', 'marketing', 'USD', 60400, 0, 'KZ', '2026-10-01T00:00:00Z')
+on conflict (id) do nothing;
+
+insert into exchange_rates
+  (id, base_currency, quote_currency, rate_micros, effective_from, source)
+values
+  ('usd-kzt-nbrk-2026-09-16', 'USD', 'KZT', 447880000,
+   '2026-09-16T00:00:00Z', 'НБРК, версионированная серверная настройка')
+on conflict (id) do nothing;
+
+-- Старое ограничение принимало только sent/failed/draft. Delivery webhook
+-- добавляет delivered/read, не меняя смысл draft для черновиков агента.
+do $$
+begin
+  alter table messages drop constraint if exists messages_delivery_status_check;
+  alter table messages add constraint messages_delivery_status_check
+    check (delivery_status in ('sent', 'delivered', 'read', 'failed', 'draft'));
+exception
+  when duplicate_object then null;
+end $$;
 
 -- Составные внешние ключи: без них база разрешает связать врача одной клиники
 -- с услугой другой. Одиночный FK на services(id) проверяет только существование

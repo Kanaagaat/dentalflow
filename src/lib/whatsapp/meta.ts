@@ -1,6 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
 import type { AgentSettings } from "@/lib/domain-types";
+import type {
+  WhatsAppCategory,
+  WhatsAppDeliveryStatus,
+} from "@/lib/usage/types";
 
 type AgentMode = AgentSettings["mode"];
 
@@ -68,7 +72,7 @@ export function getEffectiveWhatsAppMode(repositoryMode: AgentMode): AgentMode {
 }
 
 export type WhatsAppDeliveryResult =
-  | { sent: true }
+  | { sent: true; wamid?: string }
   | {
       sent: false;
       reason: string;
@@ -114,6 +118,17 @@ interface MetaWebhookPayload {
         metadata?: { phone_number_id?: string };
         contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
         messages?: MetaTextMessage[];
+        statuses?: Array<{
+          id?: string;
+          status?: string;
+          timestamp?: string;
+          pricing?: {
+            billable?: boolean;
+            pricing_model?: string;
+            category?: string;
+          };
+          errors?: Array<{ code?: number }>;
+        }>;
         /**
          * Сообщения, отправленные самим бизнесом, — в том числе набранные
          * вручную в приложении WhatsApp Business.
@@ -215,7 +230,12 @@ async function postWhatsAppMessage(
     };
   }
 
-  return response.ok ? { sent: true as const } : whatsappApiFailure(response);
+  if (!response.ok) return whatsappApiFailure(response);
+  const resultPayload = (await response.json().catch(() => null)) as {
+    messages?: Array<{ id?: string }>;
+  } | null;
+  const wamid = resultPayload?.messages?.[0]?.id?.trim();
+  return wamid ? { sent: true as const, wamid } : { sent: true as const };
 }
 
 export function verifyMetaSignature(rawBody: string, signature: string | null): boolean {
@@ -277,6 +297,74 @@ export function extractOutgoingEchoes(rawPayload: unknown): OutgoingWhatsAppEcho
         const to = message.to?.trim();
         if (message.type !== "text" || !body || !to) continue;
         result.push({ externalId: message.id, to, body, phoneNumberId });
+      }
+    }
+  }
+  return result;
+}
+
+export interface WhatsAppStatusEvent {
+  wamid: string;
+  phoneNumberId: string;
+  status: WhatsAppDeliveryStatus;
+  category: WhatsAppCategory;
+  billable: boolean | null;
+  occurredAt: string;
+  /** Ограниченный набор технических полей — без текста и номера пациента. */
+  metadata: Record<string, string | number | boolean | null>;
+}
+
+const DELIVERY_STATUSES = new Set<WhatsAppDeliveryStatus>([
+  "sent",
+  "delivered",
+  "read",
+  "failed",
+]);
+
+function whatsappCategory(value: string | undefined): WhatsAppCategory {
+  return value === "service" ||
+    value === "utility" ||
+    value === "marketing" ||
+    value === "authentication"
+    ? value
+    : "unknown";
+}
+
+/** Извлекает только delivery/pricing поля; пациентские данные не копируются. */
+export function extractStatusEvents(rawPayload: unknown): WhatsAppStatusEvent[] {
+  if (!rawPayload || typeof rawPayload !== "object") return [];
+  const payload = rawPayload as MetaWebhookPayload;
+  const result: WhatsAppStatusEvent[] = [];
+  for (const entry of payload.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      const phoneNumberId = change.value?.metadata?.phone_number_id?.trim() ?? "";
+      for (const item of change.value?.statuses ?? []) {
+        const wamid = item.id?.trim() ?? "";
+        const status = item.status as WhatsAppDeliveryStatus | undefined;
+        if (!wamid || !phoneNumberId || !status || !DELIVERY_STATUSES.has(status)) continue;
+        const timestamp = Number(item.timestamp);
+        const occurredAt = Number.isFinite(timestamp) && timestamp > 0
+          ? new Date(timestamp * 1_000).toISOString()
+          : new Date().toISOString();
+        const metadata: WhatsAppStatusEvent["metadata"] = {};
+        if (item.pricing?.pricing_model) {
+          metadata.pricingModel = item.pricing.pricing_model.slice(0, 80);
+        }
+        if (item.pricing?.category) {
+          metadata.providerCategory = item.pricing.category.slice(0, 80);
+        }
+        const errorCode = item.errors?.[0]?.code;
+        if (typeof errorCode === "number") metadata.errorCode = errorCode;
+        result.push({
+          wamid,
+          phoneNumberId,
+          status,
+          category: whatsappCategory(item.pricing?.category),
+          billable:
+            typeof item.pricing?.billable === "boolean" ? item.pricing.billable : null,
+          occurredAt,
+          metadata,
+        });
       }
     }
   }
