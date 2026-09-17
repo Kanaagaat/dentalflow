@@ -5,6 +5,7 @@ import {
   type DentalMessageScope,
 } from "@/lib/agent/domain-guard";
 import { getAIModelStatus, isAIModelConfigured } from "@/lib/agent/model-provider";
+import { recordAIUsage } from "@/lib/platform/ai-usage";
 import {
   assessPromptInjection,
   containsProtectedPromptMaterial,
@@ -826,6 +827,27 @@ async function generateModelReply(
       messages: await toSafeModelMessages(conversation.messages, input.clinicId),
       abortSignal: AbortSignal.timeout(20_000),
     });
+    const modelStatus = getAIModelStatus();
+    if (modelStatus.provider === "openai" || modelStatus.provider === "vercel_gateway") {
+      // Это телеметрия одного уже завершённого вызова модели. Она не содержит
+      // текст пациента и не влияет на доставку ответа, если таблицы ещё не
+      // мигрированы либо запись временно недоступна.
+      void recordAIUsage({
+        clinicId: input.clinicId,
+        provider: modelStatus.provider,
+        model: modelStatus.model,
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        reasoningTokens: result.usage.outputTokenDetails.reasoningTokens,
+        cachedInputTokens: result.usage.inputTokenDetails.cacheReadTokens,
+        totalTokens: result.usage.totalTokens,
+      }).catch((error) => {
+        console.error("[platform] не удалось сохранить usage модели", {
+          clinicId: input.clinicId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     const after = await dentalRepository.getConversation(input.clinicId, input.conversationId);
     const text = formatPatientFacingText(result.text);
     // Список слов ловит только то, что названо своим именем. Совпадение с самим

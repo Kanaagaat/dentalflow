@@ -52,6 +52,18 @@ create table if not exists admin_sessions (
 create index if not exists admin_sessions_user_idx on admin_sessions (user_id);
 create index if not exists admin_sessions_expires_idx on admin_sessions (expires_at);
 
+-- Глобальный доступ платформы намеренно отделён от роли пользователя внутри
+-- клиники. Владелец клиники не становится оператором DentalFlow лишь потому,
+-- что его роль называется owner: членство выдаётся явно и проверяется сервером
+-- для каждого запроса внутренней панели.
+create table if not exists platform_members (
+  user_id    text primary key references admin_users(id) on delete cascade,
+  role       text not null check (role in ('platform_owner')),
+  created_at timestamptz not null default now()
+);
+create index if not exists platform_members_role_idx on platform_members (role);
+
+
 create table if not exists services (
   id               text primary key,
   clinic_id        text not null references clinics(id) on delete cascade,
@@ -380,6 +392,48 @@ create table if not exists exchange_rates (
 create index if not exists exchange_rates_lookup_idx
   on exchange_rates (base_currency, quote_currency, effective_from desc);
 
+-- Учёт использования модели нужен только внутренней платформе. Сообщения,
+-- промпты и ответы пациентов сюда не попадают: хранится лишь агрегат токенов
+-- одного завершённого вызова и применённая версия ставки, если она настроена.
+create table if not exists ai_model_rate_cards (
+  id                              text primary key,
+  provider                        text not null check (provider in ('openai', 'vercel_gateway')),
+  model                           text not null,
+  currency                        text not null,
+  input_price_micros_per_million  bigint not null check (input_price_micros_per_million >= 0),
+  output_price_micros_per_million bigint not null check (output_price_micros_per_million >= 0),
+  cached_input_price_micros_per_million bigint,
+  effective_from                  timestamptz not null,
+  effective_to                    timestamptz,
+  created_at                      timestamptz not null default now(),
+  check (cached_input_price_micros_per_million is null or cached_input_price_micros_per_million >= 0),
+  check (effective_to is null or effective_to > effective_from)
+);
+create index if not exists ai_model_rate_cards_lookup_idx
+  on ai_model_rate_cards (provider, model, effective_from desc);
+
+create table if not exists ai_usage_events (
+  id                   text primary key,
+  clinic_id            text not null references clinics(id) on delete cascade,
+  provider             text not null check (provider in ('openai', 'vercel_gateway')),
+  model                text not null,
+  input_tokens         bigint not null default 0 check (input_tokens >= 0),
+  output_tokens        bigint not null default 0 check (output_tokens >= 0),
+  reasoning_tokens     bigint not null default 0 check (reasoning_tokens >= 0),
+  cached_input_tokens  bigint not null default 0 check (cached_input_tokens >= 0),
+  total_tokens         bigint not null default 0 check (total_tokens >= 0),
+  rate_card_id         text references ai_model_rate_cards(id),
+  source_currency      text,
+  original_amount_micros bigint check (original_amount_micros >= 0),
+  exchange_rate_id     text references exchange_rates(id),
+  exchange_rate_micros bigint check (exchange_rate_micros > 0),
+  amount_kzt_minor     bigint check (amount_kzt_minor >= 0),
+  occurred_at          timestamptz not null,
+  created_at           timestamptz not null default now()
+);
+create index if not exists ai_usage_events_clinic_period_idx
+  on ai_usage_events (clinic_id, occurred_at);
+
 -- WAMID из ответа Graph API связывает delivery webhook с конкретным исходящим
 -- сообщением. local_message_id пуст у системных отправок, которые не являются
 -- частью диалога; clinic_id остаётся обязательным в любом случае.
@@ -543,3 +597,9 @@ end $$;
 -- сессии базы (JWT Supabase или собственный GUC через set local), которого в этой
 -- сборке нет; неработающая политика в файле опаснее её отсутствия, потому что
 -- создаёт ложное чувство защиты.
+
+insert into platform_members (user_id, role)
+select id, 'platform_owner'
+from admin_users
+where lower(email) = lower('Kanaagaat')
+on conflict (user_id) do update set role = excluded.role;
