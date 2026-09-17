@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
 import {
+  extractHistoryMessages,
   extractOutgoingEchoes,
   extractStatusEvents,
   extractTextMessages,
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
   const incoming = extractTextMessages(payload);
   const echoes = extractOutgoingEchoes(payload);
   const statuses = extractStatusEvents(payload);
+  const historyMessages = extractHistoryMessages(payload);
 
   // Meta шлёт номера всех клиник в один вебхук и различает их только полем
   // `phone_number_id`. Клиника берётся из реестра каналов по нему, а не из
@@ -83,8 +85,10 @@ export async function POST(request: Request) {
   let processed = 0;
   let skipped = 0;
   let humanReplies = 0;
+  let historyImported = 0;
   let hasRetryableDeliveryFailure = false;
   let lastMode: string | null = null;
+  let lastHistoryProgress: number | null = null;
 
   // Delivery statuses не используют clinic_id из payload. Владельца события
   // определяет только phone_number_id из нашего реестра каналов; WAMID затем
@@ -149,6 +153,39 @@ export async function POST(request: Request) {
       await dentalRepository.takeConversation(clinicId, conversationId);
     }
     humanReplies += 1;
+  }
+
+  // Синхронизация истории из приложения WhatsApp Business (Coexistence).
+  // Только сохраняем — агент не отвечает и не видит эти сообщения как новое
+  // обращение: это чужой разговор многомесячной давности, а не то, на что
+  // нужно реагировать сейчас.
+  for (const hist of historyMessages) {
+    const channel = await channelFor(hist.phoneNumberId);
+    if (!channel || channel.status !== "active") {
+      skipped += 1;
+      continue;
+    }
+    const clinicId = channel.clinicId;
+    const conversationId = `wa_${hist.patientPhone}`;
+    await dentalRepository.ensureConversation(
+      clinicId,
+      conversationId,
+      "Пациент WhatsApp",
+      hist.patientPhone,
+    );
+    const outcome = await dentalRepository.addHistoryMessage(clinicId, conversationId, {
+      role: hist.role,
+      body: hist.body,
+      externalId: hist.externalId,
+      createdAt: hist.occurredAt,
+    });
+    if (outcome.inserted) {
+      historyImported += 1;
+      processed += 1;
+    } else {
+      skipped += 1;
+    }
+    if (typeof hist.progress === "number") lastHistoryProgress = hist.progress;
   }
 
   for (const message of incoming) {
@@ -271,6 +308,9 @@ export async function POST(request: Request) {
     processed,
     skipped,
     humanReplies,
+    historyMessages: historyMessages.length,
+    historyImported,
+    historyProgress: lastHistoryProgress,
     statusEvents: statuses.length,
     clinics: settingsByClinic.size,
     mode: lastMode,
@@ -282,6 +322,7 @@ export async function POST(request: Request) {
       processed,
       skipped,
       humanReplies,
+      historyImported,
       mode: lastMode,
     },
     { status: hasRetryableDeliveryFailure ? 503 : 200 },

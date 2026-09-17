@@ -30,6 +30,7 @@ import type {
   MessageDeliveryPatch,
   NewAppointment,
   NewAvailabilityException,
+  NewHistoryMessage,
   NewMessage,
   NewPatient,
   PatientPatch,
@@ -1237,6 +1238,44 @@ export class PostgresDentalRepository implements DentalRepository {
       );
 
       return toMessage(row);
+    });
+  }
+
+  async addHistoryMessage(
+    clinicId: string,
+    conversationId: string,
+    message: NewHistoryMessage,
+  ): Promise<{ inserted: boolean }> {
+    return transaction(async (client) => {
+      // `on conflict` вместо предварительной проверки: Meta повторяет порцию
+      // синхронизации при любой заминке, и без атомарной вставки два
+      // параллельных запроса вставили бы одно и то же сообщение дважды.
+      const inserted = await client.query<{ id: string }>(
+        `insert into messages (id, clinic_id, conversation_id, role, body, external_id, message_kind, created_at)
+         values ($1, $2, $3, $4, $5, $6, 'conversation_reply', $7)
+         on conflict (clinic_id, external_id) where external_id is not null do nothing
+         returning id`,
+        [
+          randomUUID(),
+          clinicId,
+          conversationId,
+          message.role,
+          message.body,
+          message.externalId,
+          message.createdAt,
+        ],
+      );
+      if (inserted.rows.length === 0) return { inserted: false };
+
+      // Дата — из истории, а не «сейчас»: свежая живая переписка не должна
+      // уступать место в списке диалогов сообщению многомесячной давности.
+      await client.query(
+        `update conversations
+            set last_message_at = greatest(last_message_at, $3)
+          where clinic_id = $1 and id = $2`,
+        [clinicId, conversationId, message.createdAt],
+      );
+      return { inserted: true };
     });
   }
 

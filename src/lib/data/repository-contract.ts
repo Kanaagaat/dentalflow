@@ -34,6 +34,21 @@ export type NewMessage = Omit<
   "id" | "clinicId" | "conversationId" | "createdAt"
 >;
 
+/**
+ * Историческое сообщение из Coexistence-синхронизации.
+ *
+ * В отличие от `NewMessage`, несёт собственную `createdAt` — дату из телефона,
+ * а не время получения вебхука, — потому что порции синхронизации приходят с
+ * задержкой до 180 дней и вперемешку с уже идущей живой перепиской.
+ */
+export interface NewHistoryMessage {
+  role: "patient" | "staff";
+  body: string;
+  /** Id сообщения у Meta. Обязателен: это единственный ключ идемпотентности. */
+  externalId: string;
+  createdAt: string;
+}
+
 export type NewAvailabilityException = Omit<
   AvailabilityException,
   "id" | "clinicId"
@@ -207,6 +222,20 @@ export interface DentalRepository {
     conversationId: string,
     message: NewMessage,
   ): Promise<Message>;
+  /**
+   * Сохраняет сообщение из Coexistence-синхронизации истории.
+   *
+   * Отличия от `addMessage` — не косметика, а суть переноса истории:
+   * дата сообщения берётся из `message.createdAt` (телефон), а не выставляется
+   * сейчас; счётчик непрочитанных не растёт (это не новое обращение); повтор
+   * той же порции синхронизации по `externalId` не создаёт дубликат и
+   * возвращает `inserted: false`.
+   */
+  addHistoryMessage(
+    clinicId: string,
+    conversationId: string,
+    message: NewHistoryMessage,
+  ): Promise<{ inserted: boolean }>;
   getMessage(
     clinicId: string,
     conversationId: string,

@@ -22,6 +22,7 @@ import type {
   MessageDeliveryPatch,
   NewAppointment,
   NewAvailabilityException,
+  NewHistoryMessage,
   NewMessage,
   NewPatient,
   PatientPatch,
@@ -536,6 +537,39 @@ export class MemoryDentalRepository implements DentalRepository {
     conversation.lastMessageAt = created.createdAt;
     if (message.role === "patient") conversation.unreadCount += 1;
     return { ...created };
+  }
+
+  async addHistoryMessage(
+    clinicId: string,
+    conversationId: string,
+    message: NewHistoryMessage,
+  ): Promise<{ inserted: boolean }> {
+    const conversation = this.live(clinicId, conversationId);
+    if (!conversation) throw new Error("Диалог не найден");
+    if (await this.hasExternalMessage(clinicId, message.externalId)) {
+      return { inserted: false };
+    }
+    const created: Message = {
+      id: randomUUID(),
+      clinicId,
+      conversationId,
+      role: message.role,
+      body: message.body,
+      externalId: message.externalId,
+      createdAt: message.createdAt,
+    };
+    // Порции синхронизации могут прийти не по порядку: вставляем на своё
+    // место по дате, а не в конец, — иначе переписка read-путём (Postgres
+    // всегда пересортировывает по created_at) и памятью расходились бы.
+    const insertAt = conversation.messages.findIndex(
+      (item) => item.createdAt > created.createdAt,
+    );
+    if (insertAt === -1) conversation.messages.push(created);
+    else conversation.messages.splice(insertAt, 0, created);
+    if (created.createdAt > conversation.lastMessageAt) {
+      conversation.lastMessageAt = created.createdAt;
+    }
+    return { inserted: true };
   }
 
   async getMessage(

@@ -138,6 +138,24 @@ interface MetaWebhookPayload {
          * списке нужно именно второе.
          */
         message_echoes?: MetaTextMessage[];
+        /**
+         * Синхронизация истории переписки из приложения WhatsApp Business при
+         * подключении номера в режиме Coexistence. Приходит отдельным полем
+         * вебхука `history`, порциями по диапазону дней (`phase`), без
+         * гарантии порядка порций (`chunk_order`).
+         */
+        history?: Array<{
+          metadata?: { phase?: number; chunk_order?: number; progress?: number };
+          threads?: Array<{
+            /** Номер пациента — надёжен независимо от направления сообщения. */
+            id?: string;
+            messages?: Array<
+              MetaTextMessage & {
+                history_context?: { status?: string; from_me?: boolean };
+              }
+            >;
+          }>;
+        }>;
       };
     }>;
   }>;
@@ -297,6 +315,79 @@ export function extractOutgoingEchoes(rawPayload: unknown): OutgoingWhatsAppEcho
         const to = message.to?.trim();
         if (message.type !== "text" || !body || !to) continue;
         result.push({ externalId: message.id, to, body, phoneNumberId });
+      }
+    }
+  }
+  return result;
+}
+
+export interface IncomingHistoryMessage {
+  externalId: string;
+  phoneNumberId: string;
+  /** Номер пациента из `threads[].id` — надёжен независимо от направления. */
+  patientPhone: string;
+  role: "patient" | "staff";
+  body: string;
+  /** Исходная дата сообщения из телефона, а не время получения вебхука. */
+  occurredAt: string;
+  /** Диапазон дней синхронизации: 0 (0–1), 1 (1–90), 2 (90–180). Для логов. */
+  phase: number | null;
+  /** Процент готовности порции синхронизации. Для логов. */
+  progress: number | null;
+}
+
+/**
+ * История переписки из приложения WhatsApp Business, присланная Meta при
+ * подключении номера в режиме Coexistence.
+ *
+ * Порции синхронизации могут прийти не по порядку (`chunk_order` в самом
+ * вебхуке не гарантирует последовательность) и растянуться на дни — поэтому
+ * каждое сообщение несёт собственную дату (`occurredAt` из `timestamp`), а не
+ * дату получения вебхука: от неё зависит порядок показа в переписке.
+ *
+ * Как и `messages`/`message_echoes`, разбирается только текст: остальные типы
+ * (фото, голосовые, документы) в диалог пока не попадают — то же ограничение,
+ * что и для живых сообщений.
+ */
+export function extractHistoryMessages(rawPayload: unknown): IncomingHistoryMessage[] {
+  if (!rawPayload || typeof rawPayload !== "object") return [];
+  const payload = rawPayload as MetaWebhookPayload;
+  const result: IncomingHistoryMessage[] = [];
+  for (const entry of payload.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      const phoneNumberId = change.value?.metadata?.phone_number_id ?? "";
+      for (const batch of change.value?.history ?? []) {
+        const phase =
+          typeof batch.metadata?.phase === "number" ? batch.metadata.phase : null;
+        const progress =
+          typeof batch.metadata?.progress === "number" ? batch.metadata.progress : null;
+        for (const thread of batch.threads ?? []) {
+          const patientPhone = thread.id?.trim();
+          if (!patientPhone) continue;
+          for (const message of thread.messages ?? []) {
+            const body = message.text?.body?.trim();
+            if (message.type !== "text" || !body || !message.id) continue;
+            // `to` присутствует только у сообщений, отправленных бизнесом;
+            // `history_context.from_me`, когда есть, надёжнее.
+            const fromBusiness =
+              message.history_context?.from_me ?? Boolean(message.to?.trim());
+            const timestamp = Number(message.timestamp);
+            const occurredAt =
+              Number.isFinite(timestamp) && timestamp > 0
+                ? new Date(timestamp * 1_000).toISOString()
+                : new Date().toISOString();
+            result.push({
+              externalId: message.id,
+              phoneNumberId,
+              patientPhone,
+              role: fromBusiness ? "staff" : "patient",
+              body,
+              occurredAt,
+              phase,
+              progress,
+            });
+          }
+        }
       }
     }
   }
