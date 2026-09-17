@@ -17,6 +17,7 @@ const SESSION_COOKIE = "dentalflow_session";
 
 /** Страницы, доступные без входа. */
 const PUBLIC_PAGES = new Set([
+  "/",
   "/login",
   "/privacy",
   "/terms",
