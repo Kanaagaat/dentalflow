@@ -1408,6 +1408,17 @@ export class PostgresDentalRepository implements DentalRepository {
     });
   }
 
+  async releaseStaleHandoffs(): Promise<{ clinicId: string; conversationId: string }[]> {
+    const rows = await query<{ clinic_id: string; id: string }>(
+      `update conversations
+          set status = 'agent_active',
+              handoff_reason = null
+        where status in ('human_active', 'waiting_human')
+        returning clinic_id, id`,
+    );
+    return rows.map((row) => ({ clinicId: row.clinic_id, conversationId: row.id }));
+  }
+
   async updateConversationIntent(
     clinicId: string,
     conversationId: string,

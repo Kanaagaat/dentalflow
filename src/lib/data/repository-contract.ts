@@ -211,6 +211,16 @@ export interface DentalRepository {
     clinicId: string,
     conversationId: string,
   ): Promise<Conversation>;
+  /**
+   * Предохранитель на случай, если администратор забыл вернуть диалог агенту.
+   *
+   * Зовётся раз в сутки из крона, а не по клинике: разом возвращает агенту все
+   * диалоги всех клиник, зависшие в `human_active` (взял и не отпустил) или
+   * `waiting_human` (агент передал, а забрать так и не забрали) — независимо от
+   * того, сколько времени они так провисели. Без этого один забытый перехват
+   * молча выключает агента пациенту навсегда.
+   */
+  releaseStaleHandoffs(): Promise<{ clinicId: string; conversationId: string }[]>;
   updateConversationIntent(
     clinicId: string,
     conversationId: string,

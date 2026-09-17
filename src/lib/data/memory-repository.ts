@@ -679,6 +679,19 @@ export class MemoryDentalRepository implements DentalRepository {
     return cloneConversation(conversation);
   }
 
+  async releaseStaleHandoffs(): Promise<{ clinicId: string; conversationId: string }[]> {
+    const released: { clinicId: string; conversationId: string }[] = [];
+    for (const conversation of state().conversations) {
+      if (conversation.status !== "human_active" && conversation.status !== "waiting_human") {
+        continue;
+      }
+      conversation.status = "agent_active";
+      conversation.handoffReason = null;
+      released.push({ clinicId: conversation.clinicId, conversationId: conversation.id });
+    }
+    return released;
+  }
+
   async updateConversationIntent(
     clinicId: string,
     conversationId: string,

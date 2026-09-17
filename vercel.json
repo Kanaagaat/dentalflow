@@ -4,6 +4,10 @@
     {
       "path": "/api/reminders/run",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/agent/release-handoffs",
+      "schedule": "0 23 * * *"
     }
   ]
 }
