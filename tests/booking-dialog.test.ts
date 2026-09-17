@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import {
+  describePastThisWeekNote,
   findSlotProposedInText,
+  parseSlotDatePreference,
   parseSlotTimePreference,
   selectOfferedSlot,
 } from "@/lib/agent/booking-dialog";
-import { processPatientMessage, recentHistory } from "@/lib/agent/process-message";
-import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
+import { isBookingRequest, processPatientMessage, recentHistory } from "@/lib/agent/process-message";
+import { createSafeFallbackReply, formatPrice } from "@/lib/agent/safe-fallback";
+import { listAvailableSlots } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
 import { PRIMARY_CLINIC_ID } from "@/lib/data/clinic";
-import type { AvailableSlot, Message } from "@/lib/domain-types";
+import type { AvailableSlot, DentalService, Message } from "@/lib/domain-types";
 import { installDemoClinic } from "./fixtures";
 
 const FIXED_SLOTS: AvailableSlot[] = [
@@ -452,4 +455,153 @@ test("«да» на одно время, которое назвал агент,
   const appointments = await dentalRepository.listAppointments(PRIMARY_CLINIC_ID);
   assert.equal(appointments.length, before + 1);
   assert.ok(appointments.some((item) => item.startsAt === slot.startsAt));
+});
+
+/**
+ * Регресс на баг из ревью 2026-09-17: «Да, записывайте меня на среду в
+ * 16:00...» называло НОВОЕ время (не входящее в уже предложенные) вместе с
+ * подтверждением в одном сообщении — и запись не создавалась, потому что
+ * ветка уточнения по времени всегда показывала список, не доходя до
+ * проверки `confirms`.
+ */
+async function laterConsultationSlots(count: number): Promise<AvailableSlot[]> {
+  return listAvailableSlots(PRIMARY_CLINIC_ID, 30, count, undefined, {
+    serviceId: "service_consultation",
+  });
+}
+
+function localWeekdayAndTime(startsAt: string, timeZone: string): { weekday: string; time: string } {
+  const date = new Date(startsAt);
+  return {
+    weekday: new Intl.DateTimeFormat("ru-RU", { timeZone, weekday: "short" })
+      .format(date)
+      .replace(".", ""),
+    time: new Intl.DateTimeFormat("ru-RU", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(date),
+  };
+}
+
+test("подтверждение с новым временем и данными пациента в одном сообщении создаёт запись (баг-1)", async () => {
+  const conversationId = "test_confirm_with_new_time_and_identity";
+  const offer = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться на консультацию",
+  });
+  assert.ok(offer.slots?.length);
+
+  const clinic = await dentalRepository.getClinic(PRIMARY_CLINIC_ID);
+  const upcoming = await laterConsultationSlots(10);
+  // Время за пределами первых пяти предложенных вариантов: то, что пациент
+  // называет сам, а не то, что уже было у него на экране.
+  const target = upcoming[6] ?? upcoming.at(-1);
+  assert.ok(target);
+  assert.ok(!offer.slots!.some((slot) => slot.startsAt === target.startsAt));
+  const { weekday, time } = localWeekdayAndTime(target.startsAt, clinic.timezone);
+
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
+  const confirmation = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: `Да, записывайте меня на ${weekday} в ${time}. Меня зовут Анна, номер телефона +7 777 123 45 67`,
+  });
+
+  assert.match(confirmation.text, /Запись подтверждена/);
+  // Баг-4б: данные другого человека не пропадают молча.
+  assert.match(confirmation.text, /Записать могу только на этот номер WhatsApp/);
+  const appointments = await dentalRepository.listAppointments(PRIMARY_CLINIC_ID);
+  assert.equal(appointments.length, before + 1);
+  assert.ok(appointments.some((item) => item.startsAt === target.startsAt));
+});
+
+test("уточняющий вопрос с новым временем не бронирует сразу, но «да» после него — бронирует", async () => {
+  const conversationId = "test_question_does_not_book";
+  const offer = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "Хочу записаться на консультацию",
+  });
+  assert.ok(offer.slots?.length);
+
+  const clinic = await dentalRepository.getClinic(PRIMARY_CLINIC_ID);
+  const upcoming = await laterConsultationSlots(10);
+  const target = upcoming[6] ?? upcoming.at(-1);
+  assert.ok(target);
+  const { weekday, time } = localWeekdayAndTime(target.startsAt, clinic.timezone);
+
+  const before = (await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length;
+  const asked = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: `Ок, а есть в ${weekday} в ${time}?`,
+  });
+  assert.doesNotMatch(asked.text, /Запись подтверждена/);
+  assert.match(asked.text, /Подтверждаете запись/);
+  assert.equal((await dentalRepository.listAppointments(PRIMARY_CLINIC_ID)).length, before);
+
+  const confirmed = await processPatientMessage({
+    clinicId: PRIMARY_CLINIC_ID,
+    conversationId,
+    patientName: "Пациент",
+    patientPhone: "+70000000000",
+    message: "да",
+  });
+  assert.match(confirmed.text, /Запись подтверждена/);
+  const appointments = await dentalRepository.listAppointments(PRIMARY_CLINIC_ID);
+  assert.equal(appointments.length, before + 1);
+  assert.ok(appointments.some((item) => item.startsAt === target.startsAt));
+});
+
+test("цена «от X» без верхней границы не превращается в «после осмотра» (баг-2)", () => {
+  const openRangeService: DentalService = {
+    id: "svc_open_range",
+    clinicId: PRIMARY_CLINIC_ID,
+    name: "Имплантация",
+    aliases: [],
+    description: "",
+    priceType: "range",
+    priceFrom: 150_000,
+    priceTo: null,
+    durationMinutes: 60,
+    isActive: true,
+    referral: null,
+  };
+  assert.match(formatPrice(openRangeService, "ru"), /^от 150\s000 ₸$/);
+  assert.doesNotMatch(formatPrice(openRangeService, "ru"), /после осмотра/);
+  assert.doesNotMatch(formatPrice(openRangeService, "en"), /examination/);
+});
+
+test("вопрос о процедуре со словом «запис*» внутри не перехватывается до LLM (баг-3)", () => {
+  assert.equal(
+    isBookingRequest("А сколько длится процедура и нужно ли сначала записываться на консультацию?"),
+    false,
+  );
+  assert.equal(isBookingRequest("Хочу записаться на консультацию"), true);
+  assert.equal(isBookingRequest("Можно записаться на завтра?"), true);
+  assert.equal(isBookingRequest("Хочу записаться, пожалуйста"), true);
+});
+
+test("«на этой неделе» + прошедший день недели поясняется явно, а не молча сдвигается (баг-4а)", () => {
+  const now = new Date("2026-09-17T05:00:00.000Z"); // четверг в Алматы
+  const pref = parseSlotDatePreference("Есть время во вторник на этой неделе?", "Asia/Almaty", now);
+  assert.equal(pref?.dateKey, "2026-09-22");
+  assert.equal(pref?.pastThisWeek, true);
+  assert.match(describePastThisWeekNote(pref, "ru"), /уже прошёл/);
+
+  // Без «на этой неделе» перенос на следующую неделю не требует пояснения.
+  const plain = parseSlotDatePreference("Есть время во вторник?", "Asia/Almaty", now);
+  assert.equal(plain?.pastThisWeek, undefined);
+  assert.equal(describePastThisWeekNote(plain, "ru"), "");
 });

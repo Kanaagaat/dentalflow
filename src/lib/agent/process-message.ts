@@ -14,6 +14,7 @@ import { assessIncomingMessage } from "@/lib/security/guard";
 import { guardAgentOutput } from "@/lib/security/output-guard";
 import type { GuardAction } from "@/lib/security/types";
 import {
+  describePastThisWeekNote,
   describeSlotRequest,
   findSlotProposedInText,
   isAppointmentCancelIntent,
@@ -223,10 +224,24 @@ const BOOKING_DRAFT_TTL_MS = 2 * 60 * 60_000;
 /** Сколько прошлых реплик пациента видит проверка на инъекции. */
 const GUARD_HISTORY_LIMIT = 8;
 
-function isBookingRequest(message: string): boolean {
+/**
+ * Вопрос о чём-то другом, где слово «запис*» упомянуто мимоходом — «а сколько
+ * длится процедура и нужно ли сначала записываться на консультацию?». Такое
+ * сообщение должен увидеть LLM, а не детерминированный движок, который умеет
+ * только назвать цену, показать слоты или попросить уточнить услугу — на
+ * произвольный вопрос он ответить не может.
+ */
+const INFO_QUESTION_ABOUT_BOOKING =
+  /(?:сколько(?:\s+(?:времени|длится|займет|займёт))?|как\s+долго|как\s+часто|нужно\s+ли|надо\s+ли|стоит\s+ли|неше\s+уакыт|канша\s+уакыт|қажет\s+пе|керек\s+пе|how\s+long|how\s+much\s+time|do\s+i\s+need\s+to|is\s+it\s+necessary)/u;
+
+export function isBookingRequest(message: string): boolean {
   if (isAppointmentCancelIntent(message) || isAppointmentRescheduleIntent(message)) return false;
   const normalized = normalizePatientMessage(message).canonical;
-  return /(?:запис\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized);
+  const mentionsBooking =
+    /(?:запис\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized);
+  if (!mentionsBooking) return false;
+  if (normalized.includes("?") && INFO_QUESTION_ABOUT_BOOKING.test(normalized)) return false;
+  return true;
 }
 
 async function isGenericBookingRequest(clinicId: string, message: string): Promise<boolean> {
@@ -296,26 +311,18 @@ async function findActiveService(clinicId: string, serviceId: string): Promise<D
     .find((service) => service.id === serviceId && service.isActive);
 }
 
-async function refreshedSlotsReply(
+async function searchServiceSlots(
   input: ProcessMessageInput,
   service: DentalService,
-  text: string,
   language: ReplyLanguage,
-  /** Перенос не должен превращаться в новую запись из-за обновления слотов. */
-  rescheduleAppointmentId: string | null = null,
-  search: {
-    fromDate?: string;
-    options?: SlotSearchOptions;
-    emptyText?: string;
-    handoffWhenEmpty?: boolean;
-  } = {},
-): Promise<AgentReply> {
+  search: { fromDate?: string; options?: SlotSearchOptions } = {},
+): Promise<AvailableSlot[]> {
   const [clinic, staff] = await Promise.all([
     dentalRepository.getClinic(input.clinicId),
     dentalRepository.listStaff(input.clinicId),
   ]);
   const providers = staff.filter((item) => item.isActive).length;
-  const slots = (await listAvailableSlots(
+  return (await listAvailableSlots(
     input.clinicId,
     service.durationMinutes,
     5,
@@ -329,6 +336,28 @@ async function refreshedSlotsReply(
       providers,
     ),
   }));
+}
+
+async function refreshedSlotsReply(
+  input: ProcessMessageInput,
+  service: DentalService,
+  text: string,
+  language: ReplyLanguage,
+  /** Перенос не должен превращаться в новую запись из-за обновления слотов. */
+  rescheduleAppointmentId: string | null = null,
+  search: {
+    fromDate?: string;
+    options?: SlotSearchOptions;
+    emptyText?: string;
+    handoffWhenEmpty?: boolean;
+    /** Слоты уже найдены вызывающим кодом — повторный поиск не нужен. */
+    slots?: AvailableSlot[];
+  } = {},
+): Promise<AgentReply> {
+  const slots = search.slots ?? await searchServiceSlots(input, service, language, {
+    fromDate: search.fromDate,
+    options: search.options,
+  });
   if (slots.length > 0) {
     await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
       serviceId: service.id,
@@ -420,6 +449,24 @@ async function confirmRescheduledAppointment(
   };
 }
 
+/**
+ * Пациент назвал в сообщении чужое имя или телефон — «запишите Аню на
+ * 5 777…».
+ *
+ * Запись всё равно уходит на профиль WhatsApp-отправителя (см.
+ * `rejectIdentityArguments`): личность и права не приходят от модели. Но
+ * молча отбрасывать названные данные тоже нельзя — пациент должен узнать,
+ * что записать удалось только его самого, а не человека, которого он назвал.
+ */
+const PHONE_LIKE_PATTERN = /(?:\+?\d[\d\s().-]{7,}\d)/u;
+const NAME_INTRODUCTION_PATTERN =
+  /(?:меня\s+зовут|моё\s+имя|мое\s+имя|запишите\s+(?:на\s+)?имя|атым|менің\s+атым|my\s+name\s+is|under\s+the\s+name|call\s+me)/iu;
+
+function mentionsOtherIdentity(message: string): boolean {
+  const digitCount = (message.match(/\d/gu) ?? []).length;
+  return (digitCount >= 9 && PHONE_LIKE_PATTERN.test(message)) || NAME_INTRODUCTION_PATTERN.test(message);
+}
+
 async function createConfirmedAppointment(
   input: ProcessMessageInput,
   service: DentalService,
@@ -485,11 +532,18 @@ async function createConfirmedAppointment(
       staff: available.staffName,
       number: appointment.id.slice(0, 8),
     });
+    const identityNote = mentionsOtherIdentity(input.message)
+      ? {
+          ru: "\n\nЗаписать могу только на этот номер WhatsApp. Если нужно записать другого человека, пусть он напишет сам, либо продиктуйте это администратору.",
+          kk: "\n\nТек осы WhatsApp нөміріне ғана жаза аламын. Басқа адамды жазу керек болса, ол өзі жазсын немесе әкімшіге айтыңыз.",
+          en: "\n\nI can only book under this WhatsApp number. If you need to book someone else, have them message us directly, or tell the administrator.",
+        }[language]
+      : "";
     return {
       text: {
-        ru: `${emojiPrefix(tone, "confirmed")}Запись подтверждена!\n\n${card}\n\nЕсли планы изменятся, напишите сюда — перенесём или отменим.`,
-        kk: `${emojiPrefix(tone, "confirmed")}Жазба расталды!\n\n${card}\n\nЖоспарыңыз өзгерсе, осы жерге жазыңыз — ауыстырамыз немесе жоямыз.`,
-        en: `${emojiPrefix(tone, "confirmed")}Your appointment is confirmed!\n\n${card}\n\nIf your plans change, write here — we'll reschedule or cancel.`,
+        ru: `${emojiPrefix(tone, "confirmed")}Запись подтверждена!\n\n${card}\n\nЕсли планы изменятся, напишите сюда — перенесём или отменим.${identityNote}`,
+        kk: `${emojiPrefix(tone, "confirmed")}Жазба расталды!\n\n${card}\n\nЖоспарыңыз өзгерсе, осы жерге жазыңыз — ауыстырамыз немесе жоямыз.${identityNote}`,
+        en: `${emojiPrefix(tone, "confirmed")}Your appointment is confirmed!\n\n${card}\n\nIf your plans change, write here — we'll reschedule or cancel.${identityNote}`,
       }[language],
       mode: "safe_fallback",
       intent: `Запись создана: ${service.name}`,
@@ -648,23 +702,103 @@ async function handleBookingDraft(
     const selectedDate = datePreference?.dateKey ?? offeredDate;
     const when = describeSlotRequest(datePreference, timePreference, language);
     const capitalized = when.charAt(0).toLocaleUpperCase() + when.slice(1);
+    const refinedSearch = {
+      fromDate: selectedDate,
+      options: {
+        minStartMinute: timePreference?.minStartMinute,
+        maxStartMinute: timePreference?.maxStartMinute,
+        dateOnly: Boolean(selectedDate),
+      },
+    };
+    const refined = await searchServiceSlots(input, service, language, refinedSearch);
+
+    // Уточнённый список проверяется тем же селектором, что и исходный —
+    // это бесплатно даёт правильную обработку «ничего не подошло»
+    // (not_found) и «одно время у двух врачей» (ambiguous): ни один из этих
+    // случаев не должен создавать запись.
+    const refinedSelection = selectOfferedSlot(input.message, refined, clinic.timezone);
+    // Мгновенное бронирование — только когда слот определили слова самого
+    // пациента: точное время (не «вечером» и не только день), явное
+    // подтверждение, и сообщение не вопрос. Без проверки на «?» уточняющий
+    // вопрос вроде «Ок, а в 16:00 есть?» тоже прошёл бы как подтверждение —
+    // в нём тоже есть слово «ок».
+    const isExactTime = Boolean(
+      timePreference && timePreference.minStartMinute === timePreference.maxStartMinute,
+    );
+    const isQuestion = input.message.includes("?");
+
+    if (confirms && refinedSelection.kind === "matched") {
+      if (isExactTime && !isQuestion) {
+        return await createConfirmedAppointment(
+          input,
+          service,
+          refinedSelection.slot.startsAt,
+          language,
+          refinedSelection.slot.staffId ?? null,
+          rescheduleAppointmentId,
+        );
+      }
+      // Время расплывчато («вечером»), назван только день, или это вопрос —
+      // подтверждение всё равно нужно спросить явной карточкой. Поле slots
+      // здесь не заполняется: иначе rememberOfferedSlots перезапишет
+      // черновик и снова обнулит только что выбранное время.
+      await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+        serviceId: service.id,
+        offeredSlots: refined,
+        selectedStartsAt: refinedSelection.slot.startsAt,
+        rescheduleAppointmentId,
+      });
+      const card = appointmentCard(tone, language, {
+        when: formatSlotLabel(refinedSelection.slot.startsAt, clinic.timezone, language),
+        patient: input.patientName,
+        service: service.name,
+        staff: refinedSelection.slot.staffName,
+      });
+      return {
+        text: rescheduleAppointmentId
+          ? {
+              ru: `${emojiPrefix(tone, "rescheduled")}Новое время:\n\n${card}\n\nПереносим запись? Ответьте «да» или «нет».`,
+              kk: `${emojiPrefix(tone, "rescheduled")}Жаңа уақыт:\n\n${card}\n\nАуыстырамыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`,
+              en: `${emojiPrefix(tone, "rescheduled")}New time:\n\n${card}\n\nShall I move your appointment? Reply «yes» or «no».`,
+            }[language]
+          : {
+              ru: `${emojiPrefix(tone, "check")}Проверьте запись:\n\n${card}\n\nПодтверждаете запись? Ответьте «да» или «нет».`,
+              kk: `${emojiPrefix(tone, "check")}Жазбаны тексеріңіз:\n\n${card}\n\nЖазбаны растайсыз ба? «Иә» немесе «жоқ» деп жауап беріңіз.`,
+              en: `${emojiPrefix(tone, "check")}Please check your booking:\n\n${card}\n\nDo you confirm? Reply «yes» or «no».`,
+            }[language],
+        mode: "safe_fallback",
+        intent: `Подтверждение записи: ${service.name}`,
+        handoff: false,
+      };
+    }
+
+    if (refined.length === 0 && draft.selectedStartsAt) {
+      // Пустой уточнённый поиск не должен оставлять старый выбор в силе —
+      // иначе одиночное позднее «да» подтвердит время, которое пациент уже
+      // не видел на экране.
+      await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+        serviceId: service.id,
+        offeredSlots: draft.offeredSlots,
+        selectedStartsAt: null,
+        rescheduleAppointmentId,
+      });
+    }
+
+    const weekNote = describePastThisWeekNote(datePreference, language);
+    const introText = {
+      ru: `Свободное время ${when}:`,
+      kk: `${capitalized} бос уақыт:`,
+      en: `Free times ${when}:`,
+    }[language];
     return await refreshedSlotsReply(
       input,
       service,
-      {
-        ru: `Свободное время ${when}:`,
-        kk: `${capitalized} бос уақыт:`,
-        en: `Free times ${when}:`,
-      }[language],
+      weekNote ? `${weekNote}\n${introText}` : introText,
       language,
       rescheduleAppointmentId,
       {
-        fromDate: selectedDate,
-        options: {
-          minStartMinute: timePreference?.minStartMinute,
-          maxStartMinute: timePreference?.maxStartMinute,
-          dateOnly: Boolean(selectedDate),
-        },
+        ...refinedSearch,
+        slots: refined,
         emptyText: datePreference
           ? {
               ru: `${capitalized} свободного времени нет. Посмотреть другой день?`,

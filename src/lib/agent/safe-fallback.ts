@@ -8,6 +8,7 @@ import {
 } from "@/lib/agent/language";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import {
+  describePastThisWeekNote,
   describeSlotRequest,
   isAppointmentCancelIntent,
   isAppointmentRescheduleIntent,
@@ -102,6 +103,16 @@ export function formatPrice(service: DentalService, language: ReplyLanguage = "r
       en: `from ${money(service.priceFrom)} to ${money(service.priceTo)} ₸`,
     }[language];
   }
+  // Открытый диапазон «от X ₸» без верхней границы — обычная настройка
+  // прайса, а не отсутствие цены. Молчать про известную нижнюю границу и
+  // отвечать «после осмотра» было бы неверно.
+  if (service.priceType === "range" && service.priceFrom !== null) {
+    return {
+      ru: `от ${money(service.priceFrom)} ₸`,
+      kk: `${money(service.priceFrom)} ₸-дан`,
+      en: `from ${money(service.priceFrom)} ₸`,
+    }[language];
+  }
   return {
     ru: "точная стоимость определяется после осмотра",
     kk: "нақты бағасы дәрігер тексергеннен кейін анықталады",
@@ -129,13 +140,28 @@ async function findRequestedSlots(
   timeZone: string,
   language: ReplyLanguage,
 ): Promise<{ slots: AvailableSlot[]; intro: string }> {
+  const date = parseSlotDatePreference(message, timeZone);
+  const result = await searchRequestedSlots(clinicId, service, message, timeZone, language, date);
+  // Пациент сам сказал «на этой неделе» — молчаливый перенос на следующую
+  // неделю здесь недопустим, об этом нужно сказать прямо.
+  const weekNote = describePastThisWeekNote(date, language);
+  return weekNote ? { ...result, intro: `${weekNote}\n${result.intro}` } : result;
+}
+
+async function searchRequestedSlots(
+  clinicId: string,
+  service: DentalService,
+  message: string,
+  timeZone: string,
+  language: ReplyLanguage,
+  date: ReturnType<typeof parseSlotDatePreference>,
+): Promise<{ slots: AvailableSlot[]; intro: string }> {
   const search = (fromDate: string | undefined, options: SlotSearchOptions) =>
     listAvailableSlots(clinicId, service.durationMinutes, 5, fromDate, {
       ...options,
       serviceId: service.id,
     });
 
-  const date = parseSlotDatePreference(message, timeZone);
   const time = parseSlotTimePreference(message);
   if (!date && !time) {
     return {

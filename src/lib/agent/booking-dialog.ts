@@ -379,7 +379,14 @@ export interface SlotDatePreference {
   dateKey: string;
   /** 0, 1, 2 — если пациент сказал «сегодня», «завтра», «послезавтра». */
   relativeDays: number | null;
+  /**
+   * Пациент явно сказал «на этой неделе», но названный день недели там уже
+   * прошёл, и подобранная дата молча сдвинута на следующую неделю.
+   */
+  pastThisWeek?: boolean;
 }
+
+const THIS_WEEK_PATTERN = /(?:на\s+этой\s+неделе|этой\s+неделе|осы\s+аптада|this\s+week)/u;
 
 /**
  * День, который пациент назвал в сообщении, — «завтра», «в пятницу»,
@@ -421,7 +428,36 @@ export function parseSlotDatePreference(
   if (weekday === null) return null;
   const todayWeekday = new Date(`${today}T12:00:00Z`).getUTCDay();
   const offset = (weekday - todayWeekday + 7) % 7;
-  return { dateKey: shiftDateKey(now, offset, timeZone), relativeDays: null };
+  // offset > 0, начиная с todayWeekday, покрывает и сегодняшний день недели
+  // (offset === 0), и любой день до конца этой недели. Меньше нуля не
+  // бывает: если названный день недели уже был на этой неделе, ближайшее
+  // будущее вхождение — только следующая неделя, то есть weekday < todayWeekday.
+  const pastThisWeek = weekday < todayWeekday && THIS_WEEK_PATTERN.test(value);
+  return {
+    dateKey: shiftDateKey(now, offset, timeZone),
+    relativeDays: null,
+    ...(pastThisWeek ? { pastThisWeek: true } : {}),
+  };
+}
+
+const PAST_THIS_WEEK_NOTE: Record<ReplyLanguage, (when: string) => string> = {
+  ru: (when) => `Этот день на этой неделе уже прошёл, ближайший вариант — ${when}.`,
+  kk: (when) => `Бұл күн осы аптада өтіп кетті, жақын нұсқа — ${when}.`,
+  en: (when) => `That day has already passed this week — the nearest option is ${when}.`,
+};
+
+/**
+ * Пояснение к молчаливому переносу дня на следующую неделю.
+ *
+ * Пациент, который сам сказал «на этой неделе», должен увидеть, что названный
+ * день там уже прошёл, а не решить, что агент просто подобрал дату сам.
+ */
+export function describePastThisWeekNote(
+  date: SlotDatePreference | null,
+  language: ReplyLanguage,
+): string {
+  if (!date || !date.pastThisWeek) return "";
+  return PAST_THIS_WEEK_NOTE[language](describeDay(date, language));
 }
 
 const RELATIVE_DAY_WORDS: Record<ReplyLanguage, string[]> = {

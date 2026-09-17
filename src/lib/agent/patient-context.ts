@@ -104,11 +104,14 @@ export async function buildPatientProfile(input: {
       (item) => `${dateOnly.format(new Date(item.startsAt))} — ${serviceName(item.serviceId)}`,
     );
 
-  // Имя из записи надёжнее профиля WhatsApp: его вводил администратор или
-  // подтверждал сам пациент при записи.
-  const fromAppointment = mine.toSorted((left, right) =>
-    right.startsAt.localeCompare(left.startsAt),
-  )[0]?.patientName;
+  // Имя из записи надёжнее профиля WhatsApp, только если запись пришла из
+  // самого WhatsApp-диалога — тогда его подтверждал сам пациент. Запись,
+  // заведённую администратором (`source: "admin"`), можно оформить на любое
+  // имя без проверки, что оно совпадает с владельцем номера, поэтому такие
+  // записи не должны переопределять живое имя текущего отправителя.
+  const fromAppointment = mine
+    .filter((item) => item.source === "whatsapp")
+    .toSorted((left, right) => right.startsAt.localeCompare(left.startsAt))[0]?.patientName;
 
   return {
     name: usableName(fromAppointment) ?? usableName(input.patientName),

@@ -63,6 +63,34 @@ test("агент знает имя, прошлые визиты и будущу�
   assert.match(result.upcoming[0], /Первичная консультация/);
 });
 
+test("имя из записи, заведённой администратором, не переопределяет живой профиль WhatsApp (баг-5)", async () => {
+  // Администратор мог завести приём на этот номер с любым текстом в поле
+  // «имя» — без проверки, что оно совпадает с владельцем номера. Более
+  // поздняя по дате приёма запись не должна подменять имя текущего
+  // отправителя, если она не пришла из самого WhatsApp-диалога.
+  const later = new Date(Date.now() + 5 * 24 * 60 * 60_000);
+  await dentalRepository.createAppointment(PRIMARY_CLINIC_ID, {
+    patientName: "Асет Учпучмак",
+    patientPhone: PHONE,
+    serviceId: "service_therapy",
+    startsAt: later.toISOString(),
+    endsAt: new Date(later.getTime() + 60 * 60_000).toISOString(),
+    staffId: null,
+    source: "admin",
+  });
+
+  const result = await buildPatientProfile({
+    clinicId: PRIMARY_CLINIC_ID,
+    patientPhone: PHONE,
+    patientName: "Нурлан",
+    timeZone: "Asia/Almaty",
+    language: "ru",
+    staff: [],
+  });
+
+  assert.equal(result.name, "Нурлан");
+});
+
 test("номер телефона и «Пациент WhatsApp» именем не считаются", async () => {
   const result = await buildPatientProfile({
     clinicId: PRIMARY_CLINIC_ID,
