@@ -291,6 +291,55 @@ export async function listAvailableSlots(
 }
 
 /**
+ * Свободное время ближайшего дня с приёмом, начиная с `fromDate`, — ближайшее
+ * к названной минуте.
+ *
+ * Когда на названное время мест нет, обычный поиск отдавал пять самых ранних
+ * окон дня: на «ближайшее к 17:33» пациент получал 10:00 и 10:15, хотя
+ * свободно было 17:00. Здесь окна сортируются по расстоянию от названного
+ * времени, а показываются по порядку дня.
+ */
+export async function listSlotsNearTime(
+  clinicId: string,
+  durationMinutes: number,
+  limit: number,
+  fromDate: string | undefined,
+  nearMinute: number,
+  options: SlotSearchOptions = {},
+): Promise<AvailableSlot[]> {
+  const base = { ...options, minStartMinute: null, maxStartMinute: null };
+  // День — названный или первый, где вообще есть приём.
+  const [first] = await listAvailableSlots(clinicId, durationMinutes, 1, fromDate, base);
+  if (!first) return [];
+  const clinic = await dentalRepository.getClinic(clinicId);
+  const day = dateKey(new Date(first.startsAt), clinic.timezone);
+  const all = await listAvailableSlots(clinicId, durationMinutes, 500, day, {
+    ...base,
+    dateOnly: true,
+  });
+  const dayStart = zonedDate(day, "00:00", clinic.timezone).getTime();
+  const distance = (slot: AvailableSlot) =>
+    Math.abs((new Date(slot.startsAt).getTime() - dayStart) / 60_000 - nearMinute);
+  return all
+    .toSorted((left, right) => distance(left) - distance(right))
+    .slice(0, limit)
+    .toSorted((left, right) => left.startsAt.localeCompare(right.startsAt));
+}
+
+/** Середина границ времени — точка, к которой ищется ближайшее окно. */
+export function nearMinuteOf(bounds: {
+  minStartMinute?: number | null;
+  maxStartMinute?: number | null;
+}): number | null {
+  const min = bounds.minStartMinute ?? null;
+  const max = bounds.maxStartMinute ?? null;
+  if (min === null && max === null) return null;
+  if (min === null) return max;
+  if (max === null) return min;
+  return Math.round((min + max) / 2);
+}
+
+/**
  * Годится ли выбранное администратором время для записи.
  *
  * `listAvailableSlots` предлагает время само; здесь время приходит извне — его

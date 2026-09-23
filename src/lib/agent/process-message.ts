@@ -46,7 +46,12 @@ import { formatPatientFacingText } from "@/lib/agent/response-text";
 import { createSafeFallbackReply } from "@/lib/agent/safe-fallback";
 import { assessHandoffNeed } from "@/lib/agent/triage";
 import { detailLine, emojiPrefix, emojiSuffix, optionList } from "@/lib/agent/emoji";
-import { listAvailableSlots, type SlotSearchOptions } from "@/lib/booking/slots";
+import {
+  listAvailableSlots,
+  listSlotsNearTime,
+  nearMinuteOf,
+  type SlotSearchOptions,
+} from "@/lib/booking/slots";
 import { slotLabelWithStaff } from "@/lib/staff/roster";
 import { dentalRepository } from "@/lib/data/repository";
 import type {
@@ -139,17 +144,63 @@ function createAlreadyHandedOffReply(language: ReplyLanguage): AgentReply {
  * и есть правильный ответ: сообщение пациента уже лежит в диалоге, его видит
  * тот, кто ведёт разговор.
  */
-function createSilentReply(intent: string): AgentReply {
-  return { text: "", mode: "safe_fallback", intent, handoff: true, silent: true };
+function createSilentReply(intent: string, silentReason: string): AgentReply {
+  return { text: "", mode: "safe_fallback", intent, handoff: true, silent: true, silentReason };
 }
 
-/** Уже ответили этой же фразой — повторять её на каждое сообщение незачем. */
+const COURTESY_WORDS = new Set([
+  "спасибо", "спс", "большое", "огромное", "вам", "благодарю", "благодарим",
+  "ок", "окей", "хорошо", "понятно", "понял", "поняла", "ясно", "отлично", "супер",
+  "ладно", "договорились", "всего", "доброго", "хорошего", "дня", "до", "свидания",
+  "рахмет", "көп", "коп", "сізге", "сизге", "жақсы", "жаксы", "түсіндім", "тусиндим",
+  "thanks", "thank", "you", "thx", "ok", "okay", "great", "got", "it", "bye",
+]);
+const THANKS_WORDS = new Set(["спасибо", "спс", "благодарю", "благодарим", "рахмет", "thanks", "thank", "thx"]);
+const CONSENT_WORDS = new Set(["ок", "окей", "хорошо", "ладно", "жақсы", "жаксы", "ok", "okay"]);
+
+/**
+ * Сообщение, на которое отвечать не нужно: «спасибо», «рахмет», «👍».
+ *
+ * С октября каждое исходящее сообщение WhatsApp клинике платное (~8 ₸), а
+ * агент отвечал на каждое «спасибо» вежливым «пожалуйста» — тем же тарифом,
+ * что и запись. Молчание здесь безопасно, только когда пациент ни на что не
+ * соглашается: «хорошо» или «👍» в ответ на вопрос агента — это согласие, и
+ * на него агент отвечает как обычно.
+ */
+export function isCourtesyOnly(message: string, previousAgentText: string | null): boolean {
+  const raw = message.trim();
+  if (!raw) return false;
+  const askedQuestion = Boolean(previousAgentText?.trim().endsWith("?"));
+  if (/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(raw)) {
+    return !askedQuestion;
+  }
+  const tokens = raw
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .replace(/[^\p{L}\s]/gu, " ")
+    .split(/\s+/u)
+    .filter(Boolean);
+  if (tokens.length === 0 || tokens.length > 8) return false;
+  if (!tokens.every((token) => COURTESY_WORDS.has(token))) return false;
+  if (!tokens.some((token) => THANKS_WORDS.has(token))) return false;
+  return !(askedQuestion && tokens.some((token) => CONSENT_WORDS.has(token)));
+}
+
+/**
+ * Пациенту уже сказали, что ответит администратор.
+ *
+ * Диалог попадает в ожидание человека вместе с ответом агента — «Подключаю
+ * администратора», «Передаю вопрос администратору», экстренный текст. Раньше
+ * на следующее сообщение агент добавлял ещё «Сообщение получено…», то есть
+ * платное сообщение с тем же смыслом. Теперь подтверждение уходит, только если
+ * последним пациенту писал не агент.
+ */
 function alreadyAcknowledged(conversation: Conversation): boolean {
   const previous = conversation.messages
     .slice(0, -1)
     .toReversed()
     .find((message) => message.role !== "patient");
-  return Object.values(HANDOFF_ACKNOWLEDGEMENT).includes(previous?.body ?? "");
+  return previous?.role === "agent";
 }
 
 function resolveReplyLanguage(
@@ -360,20 +411,31 @@ async function searchServiceSlots(
   input: ProcessMessageInput,
   service: DentalService,
   language: ReplyLanguage,
-  search: { fromDate?: string; options?: SlotSearchOptions } = {},
+  search: {
+    fromDate?: string;
+    options?: SlotSearchOptions;
+    /** Искать ближайшее к этой минуте дня, а не самое раннее. */
+    nearMinute?: number;
+  } = {},
 ): Promise<AvailableSlot[]> {
   const [clinic, staff] = await Promise.all([
     dentalRepository.getClinic(input.clinicId),
     dentalRepository.listStaff(input.clinicId),
   ]);
   const providers = staff.filter((item) => item.isActive).length;
-  return (await listAvailableSlots(
-    input.clinicId,
-    service.durationMinutes,
-    5,
-    search.fromDate,
-    { ...search.options, serviceId: service.id },
-  )).map((slot) => ({
+  const options = { ...search.options, serviceId: service.id };
+  const found =
+    search.nearMinute !== undefined
+      ? await listSlotsNearTime(
+          input.clinicId,
+          service.durationMinutes,
+          5,
+          search.fromDate,
+          search.nearMinute,
+          options,
+        )
+      : await listAvailableSlots(input.clinicId, service.durationMinutes, 5, search.fromDate, options);
+  return found.map((slot) => ({
     ...slot,
     label: slotLabelWithStaff(
       formatSlotLabel(slot.startsAt, clinic.timezone, language),
@@ -856,6 +918,34 @@ async function handleBookingDraft(
     }
 
     const weekNote = describePastThisWeekNote(datePreference, language);
+
+    // Названного времени нет — сразу ближайшее к нему в тот же день. Раньше
+    // здесь был вопрос «Посмотреть другой день?», пациент отвечал «а ближе?»,
+    // и на один выбор времени уходило два лишних платных сообщения.
+    const near = timePreference ? nearMinuteOf(timePreference) : null;
+    if (refined.length === 0 && near !== null) {
+      const nearest = await searchServiceSlots(input, service, language, {
+        fromDate: selectedDate,
+        options: { dateOnly: Boolean(selectedDate) },
+        nearMinute: near,
+      });
+      if (nearest.length > 0) {
+        const nearestText = {
+          ru: `${capitalized} свободного времени нет. Ближайшее время:`,
+          kk: `${capitalized} бос уақыт жоқ. Жақын уақыт:`,
+          en: `Nothing is available ${when}. The nearest times:`,
+        }[language];
+        return await refreshedSlotsReply(
+          input,
+          service,
+          weekNote ? `${weekNote}\n${nearestText}` : nearestText,
+          language,
+          rescheduleAppointmentId,
+          { slots: nearest },
+        );
+      }
+    }
+
     const introText = {
       ru: `Свободное время ${when}:`,
       kk: `${capitalized} бос уақыт:`,
@@ -1254,7 +1344,10 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     if (handoffNeed) {
       await dentalRepository.markHandoff(input.clinicId, input.conversationId, handoffNeed.reason);
     }
-    reply = createSilentReply(handoffNeed?.reason ?? "Диалог ведёт администратор");
+    reply = createSilentReply(
+      handoffNeed?.reason ?? "Диалог ведёт администратор",
+      "Агент молчит: диалог уже ведёт администратор.",
+    );
   } else if (effectiveMode === "paused") {
     await dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
     reply = {
@@ -1281,7 +1374,10 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     reply = createPromptInjectionReply(language);
   } else if (conversation.status === "waiting_human") {
     reply = alreadyAcknowledged(conversation)
-      ? createSilentReply("Диалог уже передан администратору")
+      ? createSilentReply(
+          "Диалог уже передан администратору",
+          "Агент молчит: пациенту уже сказали, что ответит администратор.",
+        )
       : createAlreadyHandedOffReply(language);
   } else if (input.attachment) {
     reply = createAttachmentReply(input.attachment, conversation, language);
@@ -1289,8 +1385,23 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     const contextualBookingReply = conversation.bookingDraft
       ? await handleBookingDraft(input, conversation)
       : null;
+    const previousAgentText =
+      conversation.messages
+        .slice(0, -1)
+        .toReversed()
+        .find((message) => message.role !== "patient")?.body ?? null;
     if (contextualBookingReply) {
       reply = contextualBookingReply;
+    } else if (previousAgentText !== null && isCourtesyOnly(input.message, previousAgentText)) {
+      // Намерение не меняется: в карточке диалога остаётся то, о чём говорили.
+      reply = {
+        text: "",
+        mode: "safe_fallback",
+        intent: conversation.intent,
+        handoff: false,
+        silent: true,
+        silentReason: "Агент молчит: на благодарность ответ не нужен — это экономит платное сообщение.",
+      };
     } else {
       const scope = assessDentalMessageScope(input.message);
       if (scope !== "allow") {

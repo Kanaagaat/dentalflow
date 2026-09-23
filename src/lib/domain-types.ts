@@ -265,6 +265,8 @@ export interface AgentReply {
    * администратора, который прямо сейчас отвечает сам.
    */
   silent?: boolean;
+  /** Почему агент промолчал — для экрана «Проверка агента». */
+  silentReason?: string;
   slots?: AvailableSlot[];
   /** A provider retry that was already processed by this repository instance. */
   duplicate?: boolean;

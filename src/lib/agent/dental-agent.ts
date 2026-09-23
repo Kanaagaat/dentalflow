@@ -16,7 +16,7 @@ import {
 import { buildPatientProfile } from "@/lib/agent/patient-context";
 import { matchServiceByText } from "@/lib/agent/service-match";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
-import { listAvailableSlots } from "@/lib/booking/slots";
+import { listAvailableSlots, listSlotsNearTime, nearMinuteOf } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
 import { formatPrice } from "@/lib/agent/safe-fallback";
 import { assessHandoffNeed, HUMAN_REQUEST_REASON } from "@/lib/agent/triage";
@@ -293,30 +293,37 @@ export async function createDentalAgent(context: AgentContext) {
             input.preferredTime,
             input.timeOfDay,
           );
+          // Длительность приёма у врача может отличаться от каталожной.
+          const duration = serviceForStaff(service, chosen, clinic.pricingMode).durationMinutes;
+          const scope = { serviceId: service.id, staffId: staffId ?? null };
           const search = (
             bounds: { minStartMinute?: number; maxStartMinute?: number },
             dateOnly: boolean,
           ) =>
-            listAvailableSlots(
-              context.clinicId,
-              // Длительность приёма у врача может отличаться от каталожной.
-              serviceForStaff(service, chosen, clinic.pricingMode).durationMinutes,
-              5,
-              onDate ?? fromDate,
-              { serviceId: service.id, staffId: staffId ?? null, ...bounds, dateOnly },
-            );
+            listAvailableSlots(context.clinicId, duration, 5, onDate ?? fromDate, {
+              ...scope,
+              ...bounds,
+              dateOnly,
+            });
 
           // Пустой ответ модель пересказывает как «мест нет», и пациент уходит.
           // Поэтому поиск расширяется ступенями, как в шаблонном ответе: сначала
-          // весь названный день без границы по времени, затем ближайшие дни, —
+          // ближайшее к названному время в тот же день, затем ближайшие дни, —
           // а note говорит модели, что именно не нашлось.
           let found = await search(timeBounds, Boolean(onDate));
           let note: string | undefined;
-          const hasTimeBounds = timeBounds.minStartMinute !== undefined;
-          if (found.length === 0 && hasTimeBounds) {
-            found = await search({}, Boolean(onDate));
+          const near = nearMinuteOf(timeBounds);
+          if (found.length === 0 && near !== null) {
+            found = await listSlotsNearTime(
+              context.clinicId,
+              duration,
+              5,
+              onDate ?? fromDate,
+              near,
+              { ...scope, dateOnly: Boolean(onDate) },
+            );
             if (found.length) {
-              note = "На запрошенное время свободных окон нет. Это ближайшие свободные варианты — скажи пациенту, что названное время занято, и предложи их.";
+              note = "На запрошенное время свободных окон нет. Это ближайшие к нему свободные варианты — скажи пациенту, что названное время занято, и предложи их.";
             }
           }
           if (found.length === 0 && onDate) {

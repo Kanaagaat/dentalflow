@@ -1,4 +1,9 @@
-import { listAvailableSlots, type SlotSearchOptions } from "@/lib/booking/slots";
+import {
+  listAvailableSlots,
+  listSlotsNearTime,
+  nearMinuteOf,
+  type SlotSearchOptions,
+} from "@/lib/booking/slots";
 import {
   formatSlotLabel,
   isKazakhMessage,
@@ -192,15 +197,27 @@ async function searchRequestedSlots(
     };
   }
 
-  if (date && time) {
-    const sameDay = await search(date.dateKey, { dateOnly: true });
-    if (sameDay.length > 0) {
+  // Названное время занято — ближайшее к нему, а не самое раннее окно дня:
+  // на «17:33» пациенту нужны 17:00 и 17:30, а не 10:00 и 10:15. Иначе он
+  // переспрашивает «а ближе к вечеру?», и каждый такой круг — лишнее платное
+  // сообщение.
+  const near = time ? nearMinuteOf(time) : null;
+  if (near !== null) {
+    const nearest = await listSlotsNearTime(
+      clinicId,
+      service.durationMinutes,
+      5,
+      date?.dateKey,
+      near,
+      { serviceId: service.id, dateOnly: Boolean(date) },
+    );
+    if (nearest.length > 0) {
       return {
-        slots: sameDay,
+        slots: nearest,
         intro: {
-          ru: `${sentence(when)} время занято. В этот день свободно:`,
-          kk: `${sentence(when)} бос уақыт жоқ. Осы күнгі бос уақыт:`,
-          en: `${sentence(when)} is not available. Free times that day:`,
+          ru: `${sentence(when)} время занято. Ближайшее свободное время:`,
+          kk: `${sentence(when)} бос уақыт жоқ. Жақын бос уақыт:`,
+          en: `${sentence(when)} is not available. The nearest free times:`,
         }[language],
       };
     }

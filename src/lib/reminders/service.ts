@@ -13,7 +13,24 @@ import {
   type WhatsAppChannel,
 } from "@/lib/whatsapp/channels";
 import { registerOutboundWhatsApp } from "@/lib/usage/repository";
-import type { Message } from "@/lib/domain-types";
+import type { Appointment, Message } from "@/lib/domain-types";
+
+/**
+ * Запись через WhatsApp, сделанная меньше чем за столько часов до приёма,
+ * напоминания не получает: подтверждение с временем только что пришло в тот же
+ * чат. Напоминание — платный шаблон (~8 ₸), и слать его через час после
+ * «Запись подтверждена!» — лишний расход и лишний шум для пациента.
+ */
+const FRESH_BOOKING_HOURS = 12;
+
+function recentlyConfirmedInChat(item: Appointment): boolean {
+  if (item.source !== "whatsapp" || item.rescheduledAt) return false;
+  const bookedAt = Date.parse(item.createdAt);
+  return (
+    Number.isFinite(bookedAt) &&
+    Date.parse(item.startsAt) - bookedAt < FRESH_BOOKING_HOURS * 60 * 60_000
+  );
+}
 
 export async function findDueAppointmentReminders(clinicId: string, now = new Date()) {
   const settings = await dentalRepository.getAgentSettings(clinicId);
@@ -24,6 +41,7 @@ export async function findDueAppointmentReminders(clinicId: string, now = new Da
       (item) =>
         item.status === "confirmed" &&
         !item.reminderSentAt &&
+        !recentlyConfirmedInChat(item) &&
         new Date(item.startsAt).getTime() > now.getTime() &&
         new Date(item.startsAt).getTime() <= latestStart,
     );
