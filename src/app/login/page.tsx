@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { authStore } from "@/lib/auth/store";
+import { safeRedirectPath } from "@/lib/auth/redirect";
 import { currentUser } from "@/lib/auth/session";
 import { LoginForm } from "./LoginForm";
 import styles from "./login.module.css";
@@ -14,9 +15,9 @@ export default async function LoginPage({
   if (await currentUser()) redirect("/dashboard");
 
   const { next } = await searchParams;
-  // Открытый редирект: без проверки `?next=https://…` уводит владельца на чужой
-  // сайт сразу после успешного входа.
-  const target = next?.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+  // Открытый редирект: без проверки `?next=https://…` или `?next=/\evil.com`
+  // уводит владельца на чужой сайт сразу после успешного входа.
+  const target = safeRedirectPath(next);
 
   const noAccounts = (await authStore().countUsers()) === 0;
 

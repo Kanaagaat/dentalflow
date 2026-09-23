@@ -14,7 +14,7 @@ export async function PUT(request: NextRequest) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = availabilityRulesSchema.safeParse(await request.json())
+  const parsed = availabilityRulesSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Проверьте рабочие интервалы: время указывается в формате 09:00." },

@@ -198,6 +198,11 @@ export interface DentalRepository {
     patientName: string,
     phoneMasked: string,
   ): Promise<Conversation>;
+  /**
+   * Передаёт диалог человеку: статус `waiting_human` и причина. Диалог в
+   * `human_active` статус не меняет — его уже ведёт сотрудник, — обновляется
+   * только причина.
+   */
   markHandoff(
     clinicId: string,
     conversationId: string,

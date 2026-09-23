@@ -14,7 +14,7 @@ export async function PUT(request: NextRequest) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = agentSettingsSchema.safeParse(await request.json())
+  const parsed = agentSettingsSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Заполните приветствие и экстренный текст." },

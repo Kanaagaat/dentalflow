@@ -161,13 +161,39 @@ function normalize(value: string): string {
   ];
   // Номер варианта могут прислать значком, скопировав его из списка: «1️⃣».
   const plainDigits = value.replace(/🔟/gu, "10").replace(/(\d)️?⃣/gu, "$1");
-  // В WhatsApp точку с запятой часто ставят вместо двоеточия: «19;00».
-  // Важно заменить её до общей чистки пунктуации, иначе «19;00» станет «19 00».
-  const plainTimes = plainDigits.replace(/(?<=\d)[;.](?=\d{2}(?:\D|$))/gu, ":");
-  return normalizePatientMessage(plainTimes, vocabulary).canonical
+  return normalizePatientMessage(dottedTimes(plainDigits), vocabulary).canonical
     .replace(/[,;]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+/**
+ * «19;00» и «19.00» — время, а «15.10» — чаще дата.
+ *
+ * В WhatsApp время пишут через точку или точку с запятой, и раньше любая пара
+ * «ЧЧ.ММ» становилась временем: «запишите на 15.10» искало приём в 15:10, а
+ * названное 15 октября терялось. Пара остаётся датой, когда она похожа на дату
+ * (день 1–31, месяц 01–12) и перед ней нет предлога времени — «в 15.10»
+ * по-прежнему время. Минуты :00, :15, :30, :45 месяцем быть не могут, так что
+ * обычная запись времени через точку не страдает.
+ */
+function dottedTimes(value: string): string {
+  return value.replace(
+    /(?<![\d.;:])(\d{1,2})([;.])(\d{2})(?![\d])/gu,
+    (match, left: string, separator: string, right: string, offset: number, whole: string) => {
+      // «15.10.2026» — дата с годом, её разберёт numericDate.
+      if (separator === "." && /^\.\d/u.test(whole.slice(offset + match.length))) return match;
+      const time = `${left}:${right}`;
+      if (separator === ";") return time;
+      const day = Number(left);
+      const month = Number(right);
+      const looksLikeDate = day >= 1 && day <= 31 && month >= 1 && month <= 12;
+      const timePreposition = /(?:^|\s)(?:в|к|с|до|после|около|at|сагат)\s*$/iu.test(
+        whole.slice(0, offset),
+      );
+      return looksLikeDate && !timePreposition ? match : time;
+    },
+  );
 }
 
 function localDateKey(date: Date, timeZone: string): string {
@@ -225,14 +251,19 @@ function extractTime(
     const hour = (Number(meridiem[1]) % 12) + (meridiem[3] === "p" ? 12 : 0);
     return `${String(hour).padStart(2, "0")}:${meridiem[2] ?? "00"}`;
   }
-  const withMinutes = value.match(/(?:^|\D)([01]?\d|2[0-3])[:.]([0-5]\d)(?=\D|$)/u);
+  // Только двоеточие: время через точку `dottedTimes` уже привёл к нему, а
+  // оставшаяся точка — это дата «15.10», и часами она не становится.
+  const withMinutes = value.match(/(?:^|\D)([01]?\d|2[0-3]):([0-5]\d)(?=\D|$)/u);
   if (withMinutes) {
     return `${String(Number(withMinutes[1])).padStart(2, "0")}:${withMinutes[2]}`;
   }
   // Короткая запись «900»/«1900» — обычное время в мессенджере, а не
   // номер варианта: в списке всего пять пунктов, поэтому три-четыре цифры
-  // можно безопасно трактовать как часы и минуты.
-  const compact = value.match(/(?:^|\s)([01]?\d|2[0-3])([0-5]\d)(?=\s|$)/u);
+  // можно безопасно трактовать как часы и минуты. Кроме года и суммы:
+  // «в 2026 году» — не 20:26, «1500 тенге» — не 15:00.
+  const compact = value.match(
+    /(?:^|\s)([01]?\d|2[0-3])([0-5]\d)(?=\s|$)(?!\s*(?:год\p{L}*|г(?=[\s.]|$)|тг|тенге|₸|руб\p{L}*|kzt|usd))/u,
+  );
   if (compact) {
     return `${String(Number(compact[1])).padStart(2, "0")}:${compact[2]}`;
   }
@@ -314,6 +345,48 @@ export function parseSlotTimePreference(message: string): SlotTimePreference | n
   return null;
 }
 
+export type TimeOfDay = "morning" | "afternoon" | "evening";
+
+const TIME_OF_DAY_BOUNDS: Record<TimeOfDay, { minStartMinute: number; maxStartMinute: number }> = {
+  morning: { minStartMinute: 0, maxStartMinute: 11 * 60 + 59 },
+  afternoon: { minStartMinute: 12 * 60, maxStartMinute: 17 * 60 + 59 },
+  evening: { minStartMinute: 18 * 60, maxStartMinute: 23 * 60 + 59 },
+};
+
+/**
+ * Границы времени для поиска слотов по запросу модели.
+ *
+ * Модель заполняет необязательные поля инструмента заглушками: живой прогон
+ * показал `preferredTime: "00:00"` и `timeOfDay: "morning"` на фразе, где
+ * время не называлось вовсе. Поиск честно искал приём ровно в полночь, ничего
+ * не находил, и пациент слышал «свободного времени нет» при пустом расписании.
+ *
+ * Поэтому первым источником служат слова самого пациента: если он назвал время
+ * или часть дня, граница берётся из его сообщения. Значения модели остаются
+ * запасным вариантом — «вечером» могло прозвучать репликой раньше. Полночь —
+ * заглушка (в полночь стоматологии не принимают), и вызов с ней считается
+ * заполненным наугад целиком: `timeOfDay` рядом с ней тоже не выбор пациента,
+ * а без этого каждый такой поиск показывал бы одно утро.
+ */
+export function resolveSlotTimeBounds(
+  latestPatientMessage: string,
+  preferredTime?: string | null,
+  timeOfDay?: TimeOfDay | null,
+): { minStartMinute?: number; maxStartMinute?: number } {
+  const spoken = parseSlotTimePreference(latestPatientMessage);
+  if (spoken) {
+    return { minStartMinute: spoken.minStartMinute, maxStartMinute: spoken.maxStartMinute };
+  }
+  const time = preferredTime?.trim() ?? "";
+  if (time === "00:00") return {};
+  const exact = time.match(/^([01]\d|2[0-3]):([0-5]\d)$/u);
+  if (exact) {
+    const minute = Number(exact[1]) * 60 + Number(exact[2]);
+    return { minStartMinute: minute, maxStartMinute: minute };
+  }
+  return timeOfDay ? { ...TIME_OF_DAY_BOUNDS[timeOfDay] } : {};
+}
+
 function indexFromMessage(value: string): { index: number; explicit: boolean } | null {
   const tokens = wordTokens(value);
   for (const [word, index] of Object.entries(ORDINALS)) {
@@ -370,7 +443,7 @@ function textualDate(value: string): { day: number; month: number } | null {
 }
 
 function numericDate(value: string): { day: number; month: number } | null {
-  const match = value.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})(?:[./-]\d{2,4})?(?=\s|$)/u);
+  const match = value.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})(?:[./-]\d{2,4})?(?=\s|[?!,]|$)/u);
   return match ? { day: Number(match[1]), month: Number(match[2]) } : null;
 }
 
@@ -515,6 +588,10 @@ export function describeSlotRequest(
     .join(" ");
 }
 
+function chronological(slots: AvailableSlot[]): AvailableSlot[] {
+  return slots.toSorted((left, right) => left.startsAt.localeCompare(right.startsAt));
+}
+
 export function selectOfferedSlot(
   message: string,
   slots: AvailableSlot[],
@@ -530,6 +607,15 @@ export function selectOfferedSlot(
 
   const exactLabel = slots.find((slot) => value === normalize(slot.label));
   if (exactLabel) return { kind: "matched", slot: exactLabel };
+
+  // «Давайте на самое позднее» — выбор края списка, а не нового времени:
+  // варианты всегда идут по порядку, ранние сверху.
+  if (/(?:^|\s)(?:самое|самый|самую|самым)\s+(?:позднее|поздний|позднюю|последнее|последний|последнюю)(?=\s|[!?.]|$)|(?:^|\s)the\s+latest(?=\s|[!?.]|$)/u.test(value)) {
+    return { kind: "matched", slot: chronological(slots).at(-1) as AvailableSlot };
+  }
+  if (/(?:^|\s)(?:самое|самый|самую|самым)\s+(?:раннее|ранний|раннюю|ближайшее|ближайший|ближайшую)(?=\s|[!?.]|$)|(?:^|\s)the\s+earliest(?=\s|[!?.]|$)/u.test(value)) {
+    return { kind: "matched", slot: chronological(slots)[0] };
+  }
 
   const indexSelection = indexFromMessage(value);
   if (indexSelection && slots[indexSelection.index]) {
@@ -602,16 +688,54 @@ export function findSlotProposedInText(
   return selection.kind === "matched" ? selection.slot : null;
 }
 
-export function isExplicitBookingConfirmation(message: string): boolean {
+/**
+ * Слово согласия с «не» перед ним — отказ, а не согласие.
+ *
+ * Список согласий ищет слово целиком, и «Не согласен», «не верно», «не ок»
+ * находили в нём «согласен», «верно», «ок»: пациент отказывался, а в ответ
+ * получал «Запись подтверждена». Между «не» и словом допускается одно слово —
+ * «не очень подходит», «не совсем устраивает».
+ */
+const NEGATED_CONFIRMATION =
+  /(?:^|\s)не\s+(?:\p{L}+\s+)?(?:ок|окей|подтверждаю|согласен|согласна|согласны|подходит|устраивает|беру|верно|запишите|записывайте)(?=\s|[!?.]|$)/u;
+
+/**
+ * Пациент ещё не решил: «давайте я подумаю», «ок, подумаю», «пока не знаю».
+ *
+ * Такая фраза часто содержит слово-согласие («давайте», «ок»), и без этой
+ * проверки нерешённость превращалась в созданную запись.
+ */
+const HESITATION =
+  /(?:^|\s)(?:подума\p{L}*|обдума\p{L}*|не\s+знаю|не\s+уверен\p{L}*|сомнева\p{L}*|пока\s+нет|не\s+сейчас|подожд\p{L}*|погод\p{L}*|посоветуюсь|ойлан\p{L}*|let\s+me\s+think|think\s+about\s+it|not\s+sure|not\s+now)(?=\s|[!?.]|$)/u;
+
+const EXPLICIT_REFUSAL =
+  /(?:^|\s)(?:нет|не\s+надо|не\s+записывайте|отмена|передумал\p{L}*|жок|керек\s+емес|no|nope|don'?t|do\s+not|cancel)(?=\s|[!.]|$)/u;
+
+/** Пациент сомневается и пока не готов подтверждать запись. */
+export function isBookingHesitation(message: string): boolean {
+  return HESITATION.test(normalize(message));
+}
+
+/**
+ * Отказ или сомнение — всё, что не даёт права создать запись, даже если в
+ * сообщении встречается слово согласия. Общая проверка для детерминированного
+ * сценария и для инструментов модели: раньше у них были разные списки, и
+ * «не устраивает» одна проверка считала отказом, а другая — согласием.
+ */
+export function declinesOrHesitates(message: string): boolean {
   const value = normalize(message);
-  if (/(?:^|\s)(?:нет|не\s+надо|не\s+записывайте|отмена|передумал\p{L}*|жок|керек\s+емес|no|nope|don'?t|do\s+not|cancel)(?=\s|[!.]|$)/u.test(value)) {
-    return false;
-  }
-  return /(?:^|\s)(?:да|ага|ок|окей|подтверждаю|согласен|согласна|давайте|подходит|беру|верно|запишите|записывайте|иа|ия|келисемин|жарайды|болады|жазыныз|yes|yeah|yep|ok|okay|sure|confirm|confirmed|correct|book\s+it|go\s+ahead)(?=\s|[!.]|$)/u.test(value);
+  return EXPLICIT_REFUSAL.test(value) || NEGATED_CONFIRMATION.test(value) || HESITATION.test(value);
+}
+
+export function isExplicitBookingConfirmation(message: string): boolean {
+  if (declinesOrHesitates(message)) return false;
+  const value = normalize(message);
+  return /(?:^|\s)(?:да|ага|ок|окей|подтверждаю|согласен|согласна|давайте|подходит|беру|верно|запишите|записывайте|не\s+против|иа|ия|келисемин|жарайды|болады|жазыныз|yes|yeah|yep|ok|okay|sure|confirm|confirmed|correct|book\s+it|go\s+ahead)(?=\s|[!.]|$)/u.test(value);
 }
 
 export function isBookingCancellation(message: string): boolean {
   const value = normalize(message);
+  if (NEGATED_CONFIRMATION.test(value)) return true;
   return /(?:^|\s)(?:нет|не\s+подходит|другой|другое|отмена|отменить|передумал\p{L}*|жок|болмайды|баска|керек\s+емес|no|nope|another|other|different|cancel|doesn'?t\s+work)(?=\s|[!.]|$)/u.test(value);
 }
 

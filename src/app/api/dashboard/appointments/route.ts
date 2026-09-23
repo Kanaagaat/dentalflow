@@ -102,6 +102,8 @@ export async function POST(request: Request) {
       serviceId: input.serviceId,
       staffId: input.staffId ?? null,
       dateOnly: true,
+      // Длительность уже выбрана: своя у врача или указанная администратором.
+      fixedDuration: true,
     });
     // Сначала то, что позже выбранного времени: пациент уже сказал «хочу к
     // обеду», и утреннее окно ему предлагать бессмысленно. Утро остаётся в

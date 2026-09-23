@@ -120,7 +120,7 @@ export async function listBusyAppointments(clinicId: string): Promise<Appointmen
     dentalRepository.listAppointments(sourceClinicId),
   ]);
   const occupied = real
-    .filter((item) => item.status === "confirmed")
+    .filter((item) => item.status !== "cancelled")
     .map((item): Appointment => ({
       ...item,
       id: `sandbox_busy_${item.id}`,

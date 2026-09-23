@@ -26,6 +26,13 @@ export interface WhatsAppChannel {
    * отправляет; в логи и в ответы API он не попадает.
    */
   accessToken: string | null;
+  /**
+   * В базе лежит токен, но расшифровать его не удалось: ключ
+   * `WHATSAPP_TOKEN_KEY` сменили, не задали или строка повреждена. Такой канал
+   * не пишет вовсе — подставить общий токен из окружения значило бы молча
+   * отправить пациенту сообщение под чужими доступами.
+   */
+  tokenUnreadable: boolean;
   reminderTemplate: string;
   reminderLanguage: string;
   status: "active" | "paused";
@@ -46,16 +53,29 @@ const COLUMNS = `phone_number_id, clinic_id, waba_id, display_phone,
                  access_token_encrypted, reminder_template, reminder_language, status`;
 
 function toChannel(row: ChannelRow): WhatsAppChannel {
+  const accessToken = decryptToken(row.access_token_encrypted);
   return {
     phoneNumberId: row.phone_number_id,
     clinicId: row.clinic_id,
     wabaId: row.waba_id,
     displayPhone: row.display_phone,
-    accessToken: decryptToken(row.access_token_encrypted),
+    accessToken,
+    tokenUnreadable: Boolean(row.access_token_encrypted) && accessToken === null,
     reminderTemplate: row.reminder_template,
     reminderLanguage: row.reminder_language,
     status: row.status,
   };
+}
+
+/**
+ * Токен для отправки от имени канала.
+ *
+ * `undefined` — у канала своего токена нет, работает общий из окружения.
+ * `null` — свой токен есть, но не расшифровывается: отправлять нельзя.
+ */
+export function sendingToken(channel: WhatsAppChannel): string | null | undefined {
+  if (channel.tokenUnreadable) return null;
+  return channel.accessToken ?? undefined;
 }
 
 /** Код Postgres для «таблицы не существует». */
@@ -104,6 +124,7 @@ function environmentChannel(): WhatsAppChannel | null {
     wabaId: process.env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim() ?? "",
     displayPhone: "",
     accessToken: null,
+    tokenUnreadable: false,
     reminderTemplate:
       process.env.WHATSAPP_REMINDER_TEMPLATE_NAME?.trim() || DEFAULT_REMINDER_TEMPLATE,
     reminderLanguage:

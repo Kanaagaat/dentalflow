@@ -98,7 +98,9 @@ async function findChangeableAppointment(
   const appointment = (await dentalRepository.listAppointments(clinicId)).find(
     (item) => item.id === appointmentId,
   );
-  if (!appointment || (key && phoneKey(appointment.patientPhone) !== key)) {
+  // Пустой ключ — номер без цифр. Совпадением «своей» записи он не считается:
+  // иначе такой номер мог бы тронуть любую запись клиники по её идентификатору.
+  if (!appointment || !key || phoneKey(appointment.patientPhone) !== key) {
     return { ok: false, reason: "Такой записи у этого номера нет" };
   }
   if (appointment.status === "cancelled") {

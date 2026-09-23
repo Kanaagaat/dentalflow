@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { authStore } from "@/lib/auth/store";
-import { verifyPassword } from "@/lib/auth/password";
+import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { startSession } from "@/lib/auth/session";
 import { clearFailures, isThrottled, registerFailure } from "@/lib/auth/throttle";
 
@@ -18,9 +18,22 @@ function clientKey(request: NextRequest): string {
   );
 }
 
+/**
+ * Хеш-пустышка для несуществующего логина.
+ *
+ * Без неё ответ «такого логина нет» приходил мгновенно, а «неверный пароль» —
+ * после scrypt: по времени ответа можно было перебирать, какие логины заведены,
+ * несмотря на одинаковый текст ошибки.
+ */
+let dummyHash: Promise<string> | null = null;
+function timingDummy(): Promise<string> {
+  dummyHash ??= hashPassword("dentalflow-timing-dummy-password");
+  return dummyHash;
+}
+
 export async function POST(request: NextRequest) {
   const key = clientKey(request);
-  if (isThrottled(key)) {
+  if (await isThrottled(key)) {
     return NextResponse.json(
       { error: "Слишком много попыток входа. Повторите через 15 минут." },
       { status: 429 },
@@ -46,16 +59,19 @@ export async function POST(request: NextRequest) {
 
   // Один и тот же текст на «нет такого логина» и «неверный пароль»: разные
   // ответы позволяют по очереди выяснить, какие учётные записи вообще заведены.
-  const ok = user ? await verifyPassword(parsed.data.password, user.passwordHash) : false;
+  const ok = await verifyPassword(
+    parsed.data.password,
+    user?.passwordHash ?? (await timingDummy()),
+  );
   if (!user || !ok) {
-    registerFailure(key);
+    await registerFailure(key);
     return NextResponse.json(
       { error: "Неверный логин или пароль." },
       { status: 401 },
     );
   }
 
-  clearFailures(key);
+  await clearFailures(key);
   await startSession(user);
   return NextResponse.json({ email: user.email, role: user.role });
 }

@@ -16,7 +16,7 @@ export async function PATCH(
   if (denied) return denied
 
   const { id } = await params
-  const parsed = patientPatchSchema.safeParse(await request.json())
+  const parsed = patientPatchSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: patientInputError(parsed.error, "Проверьте данные пациента.") },

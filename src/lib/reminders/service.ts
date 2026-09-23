@@ -9,6 +9,7 @@ import {
 import {
   listActiveChannels,
   primaryChannel,
+  sendingToken,
   type WhatsAppChannel,
 } from "@/lib/whatsapp/channels";
 import { registerOutboundWhatsApp } from "@/lib/usage/repository";
@@ -140,7 +141,7 @@ export async function sendDueAppointmentReminders(
       templateName: active.reminderTemplate,
       languageCode: active.reminderLanguage,
       bodyParameters: [appointment.patientName, clinic.name, dateTime],
-      accessToken: active.accessToken ?? undefined,
+      accessToken: sendingToken(active),
     });
     let categoryHint: "utility" | "service" = "utility";
 
@@ -159,7 +160,7 @@ export async function sendDueAppointmentReminders(
         appointment.patientPhone.replace(/\D/g, ""),
         reminderText(appointment.patientName, clinic.name, dateTime),
         active.phoneNumberId,
-        active.accessToken ?? undefined,
+        sendingToken(active),
       );
       if (inWindow.sent) {
         delivery = inWindow;

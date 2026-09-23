@@ -1387,10 +1387,19 @@ export class PostgresDentalRepository implements DentalRepository {
   }
 
   async markHandoff(clinicId: string, conversationId: string, reason: string) {
-    await this.setConversationStatus(clinicId, conversationId, {
-      status: "waiting_human",
-      handoffReason: reason,
-    });
+    // Диалог, который уже ведёт сотрудник, в очередь ожидания не возвращается:
+    // иначе любая передача «на всякий случай» отнимала бы его у человека,
+    // который прямо сейчас отвечает. Причина при этом обновляется — её видно
+    // в карточке диалога.
+    const rows = await query<{ id: string }>(
+      `update conversations
+          set status = case when status = 'human_active' then status else 'waiting_human' end,
+              handoff_reason = $3
+        where clinic_id = $1 and id = $2
+        returning id`,
+      [clinicId, conversationId, reason],
+    );
+    if (rows.length === 0) throw new Error("Диалог не найден");
   }
 
   async takeConversation(clinicId: string, conversationId: string) {

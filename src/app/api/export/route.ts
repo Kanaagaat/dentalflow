@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { dentalRepository } from "@/lib/data/repository";
 import { requireSession } from "@/lib/auth/guard"
-
-function csvCell(value: string) {
-  return `"${value.replaceAll('"', '""')}"`;
-}
+import { csvCell } from "@/lib/export/csv";
 
 export async function GET(request: Request) {
   const { user, denied } = await requireSession(request)

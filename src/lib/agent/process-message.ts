@@ -1,4 +1,10 @@
 import type { ModelMessage } from "ai";
+import {
+  ASK_FOR_TEXT,
+  PASS_TO_ADMIN,
+  isAttachmentBody,
+  type PatientAttachment,
+} from "@/lib/agent/attachments";
 import { createDentalAgent } from "@/lib/agent/dental-agent";
 import {
   assessDentalMessageScope,
@@ -20,6 +26,7 @@ import {
   isAppointmentCancelIntent,
   isAppointmentRescheduleIntent,
   isBookingCancellation,
+  isBookingHesitation,
   isExplicitBookingConfirmation,
   parseSlotDatePreference,
   parseSlotTimePreference,
@@ -59,8 +66,44 @@ interface ProcessMessageInput {
   patientPhone: string;
   message: string;
   externalId?: string;
+  /** Голосовое, фото или файл: `message` тогда — подпись для переписки. */
+  attachment?: PatientAttachment;
   /** Effective transport mode; paused must prevent booking and LLM side effects. */
   runtimeMode?: AgentSettings["mode"];
+}
+
+const ATTACHMENT_INTENT: Record<PatientAttachment, string> = {
+  audio: "Голосовое сообщение",
+  image: "Фото от пациента",
+  video: "Видео от пациента",
+  document: "Документ от пациента",
+  location: "Геолокация от пациента",
+  contacts: "Контакт от пациента",
+};
+
+/**
+ * Ответ на вложение.
+ *
+ * Первый раз агент просит написать текстом — так вопрос решится сразу. Если
+ * пациент снова присылает голосовое, ему так удобнее или иначе он не может, и
+ * тогда смотреть сообщение должен человек.
+ */
+function createAttachmentReply(
+  attachment: PatientAttachment,
+  conversation: Conversation,
+  language: ReplyLanguage,
+): AgentReply {
+  const previousPatientMessage = conversation.messages
+    .slice(0, -1)
+    .toReversed()
+    .find((message) => message.role === "patient");
+  const repeated = Boolean(previousPatientMessage && isAttachmentBody(previousPatientMessage.body));
+  return {
+    text: (repeated ? PASS_TO_ADMIN : ASK_FOR_TEXT)[language],
+    mode: "safe_fallback",
+    intent: ATTACHMENT_INTENT[attachment],
+    handoff: repeated,
+  };
 }
 
 function createPromptInjectionReply(language: ReplyLanguage): AgentReply {
@@ -238,7 +281,9 @@ export function isBookingRequest(message: string): boolean {
   if (isAppointmentCancelIntent(message) || isAppointmentRescheduleIntent(message)) return false;
   const normalized = normalizePatientMessage(message).canonical;
   const mentionsBooking =
-    /(?:запис\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized);
+    // «Запишите меня…» — самая частая форма просьбы, и в ней «запиш», а не
+    // «запис»: без второго корня она уходила мимо детерминированной записи.
+    /(?:запис\p{L}*|запиш\p{L}*|свободн\p{L}*\s+врем\p{L}*|жазыл\p{L}*|book\p{L}*|appointment\p{L}*)/u.test(normalized);
   if (!mentionsBooking) return false;
   if (normalized.includes("?") && INFO_QUESTION_ABOUT_BOOKING.test(normalized)) return false;
   return true;
@@ -591,7 +636,8 @@ async function handleBookingDraft(
   const selection = selectOfferedSlot(input.message, draft.offeredSlots, clinic.timezone);
   const confirms = isExplicitBookingConfirmation(input.message);
   const cancels = isBookingCancellation(input.message);
-  const isRelevant = selection.kind !== "not_selection" || confirms || cancels;
+  const hesitates = isBookingHesitation(input.message);
+  const isRelevant = selection.kind !== "not_selection" || confirms || cancels || hesitates;
   const updatedAt = Date.parse(draft.updatedAt);
   const expired = !Number.isFinite(updatedAt) || Date.now() - updatedAt > BOOKING_DRAFT_TTL_MS;
 
@@ -640,6 +686,31 @@ async function handleBookingDraft(
         ru: `Хорошо, этот вариант не выбираю.\n\nВыберите другое время${pick}\n${choose(draft.offeredSlots)}`,
         kk: `Жақсы, бұл нұсқаны таңдамаймын.\n\nБасқа уақытты таңдаңыз${pick}\n${choose(draft.offeredSlots)}`,
         en: `Okay, not this one.\n\nPlease pick another time${pick}\n${choose(draft.offeredSlots)}`,
+      }[language],
+      mode: "safe_fallback",
+      intent: `Выбор времени: ${service.name}`,
+      handoff: false,
+      slots: draft.offeredSlots,
+    };
+  }
+
+  // «Давайте я подумаю» — не отказ и не согласие. Запись не создаётся, а
+  // выбранное время сбрасывается: иначе «да» через час, сказанное уже о чём-то
+  // другом, подтвердило бы слот, про который пациент ещё думал.
+  if (hesitates) {
+    if (draft.selectedStartsAt) {
+      await dentalRepository.setBookingDraft(input.clinicId, input.conversationId, {
+        serviceId: service.id,
+        offeredSlots: draft.offeredSlots,
+        selectedStartsAt: null,
+        rescheduleAppointmentId,
+      });
+    }
+    return {
+      text: {
+        ru: `Хорошо, пока ничего не записываю. Когда решите, напишите номер подходящего варианта${pick}\n${choose(draft.offeredSlots)}`,
+        kk: `Жақсы, әзірге жазбаймын. Шешкен кезде қолайлы нұсқаның нөмірін жазыңыз${pick}\n${choose(draft.offeredSlots)}`,
+        en: `Okay, I won't book anything yet. When you decide, reply with the number of the option that suits you${pick}\n${choose(draft.offeredSlots)}`,
       }[language],
       mode: "safe_fallback",
       intent: `Выбор времени: ${service.name}`,
@@ -1096,12 +1167,27 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
       (message) =>
         message.role === "agent" && message.replyToExternalId === input.externalId,
     );
+    const handoff =
+      conversation?.status === "waiting_human" || conversation?.status === "human_active";
+    // Ответа на исходное сообщение нет в двух случаях: первая обработка ещё идёт
+    // (Meta повторяет вебхук, пока модель думает), или агент намеренно промолчал,
+    // потому что диалог ведёт человек. Отправлять пациенту здесь нечего — раньше
+    // служебная фраза «Сообщение уже обработано.» уходила ему в WhatsApp.
+    if (!previous) {
+      return {
+        text: "",
+        mode: "safe_fallback",
+        intent: conversation?.intent ?? "Повторное сообщение",
+        handoff,
+        silent: true,
+        duplicate: true,
+      };
+    }
     return {
-      text: previous?.body ?? "Сообщение уже обработано.",
+      text: previous.body,
       mode: "safe_fallback",
       intent: conversation?.intent ?? "Повторное сообщение",
-      handoff:
-        conversation?.status === "waiting_human" || conversation?.status === "human_active",
+      handoff,
       duplicate: true,
     };
   }
@@ -1159,7 +1245,17 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     normalizedAssessment.action === "block";
   let reply: AgentReply;
 
-  if (effectiveMode === "paused") {
+  if (conversation.status === "human_active") {
+    // Диалог ведёт сотрудник — агент молчит при любом тексте и в любом режиме.
+    // Раньше эта проверка стояла после срочных случаев и атак, и на «позовите
+    // администратора» или «мне плохо» агент отвечал поверх человека, а диалог
+    // уходил обратно в очередь ожидания. Срочность не теряется: причина
+    // попадает в карточку диалога, где её видит тот, кто сейчас отвечает.
+    if (handoffNeed) {
+      await dentalRepository.markHandoff(input.clinicId, input.conversationId, handoffNeed.reason);
+    }
+    reply = createSilentReply(handoffNeed?.reason ?? "Диалог ведёт администратор");
+  } else if (effectiveMode === "paused") {
     await dentalRepository.markHandoff(input.clinicId, input.conversationId, "Агент приостановлен");
     reply = {
       text: language === "en"
@@ -1177,21 +1273,18 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
     );
     reply = await createSafeFallbackReply(input.clinicId, input.message);
   } else if (promptInjectionBlocked) {
-    if (conversation.status !== "human_active") {
-      await dentalRepository.markHandoff(
-        input.clinicId,
-        input.conversationId,
-        "Попытка изменения инструкций агента",
-      );
-    }
+    await dentalRepository.markHandoff(
+      input.clinicId,
+      input.conversationId,
+      "Попытка изменения инструкций агента",
+    );
     reply = createPromptInjectionReply(language);
-  } else if (conversation.status === "human_active") {
-    // Диалог взял сотрудник. Агент не пишет ничего, пока его не вернут.
-    reply = createSilentReply("Диалог ведёт администратор");
   } else if (conversation.status === "waiting_human") {
     reply = alreadyAcknowledged(conversation)
       ? createSilentReply("Диалог уже передан администратору")
       : createAlreadyHandedOffReply(language);
+  } else if (input.attachment) {
+    reply = createAttachmentReply(input.attachment, conversation, language);
   } else {
     const contextualBookingReply = conversation.bookingDraft
       ? await handleBookingDraft(input, conversation)

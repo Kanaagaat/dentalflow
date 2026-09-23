@@ -52,6 +52,14 @@ create table if not exists admin_sessions (
 create index if not exists admin_sessions_user_idx on admin_sessions (user_id);
 create index if not exists admin_sessions_expires_idx on admin_sessions (expires_at);
 
+-- Неудачные попытки входа по адресу клиента. Счётчик в памяти инстанса на
+-- Vercel видел только часть попыток перебора — эта таблица общая для всех.
+create table if not exists login_attempts (
+  key        text primary key,
+  failures   integer not null default 0,
+  first_at   timestamptz not null default now()
+);
+
 -- Глобальный доступ платформы намеренно отделён от роли пользователя внутри
 -- клиники. Владелец клиники не становится оператором DentalFlow лишь потому,
 -- что его роль называется owner: членство выдаётся явно и проверяется сервером
@@ -202,6 +210,13 @@ create index if not exists appointments_staff_starts_idx
 -- выше drop. Поэтому повторная миграция не оставляет таблицу без защиты.
 do $$
 begin
+  -- Уже стоит ограничение на все неотменённые записи (блок ниже) — это
+  -- подмножество ему не нужно.
+  if exists (
+    select 1 from pg_constraint where conname = 'no_overlapping_active_staff_appointments'
+  ) then
+    return;
+  end if;
   alter table appointments drop constraint if exists no_overlapping_confirmed_appointments;
   alter table appointments add constraint no_overlapping_confirmed_staff_appointments
     exclude using gist (
@@ -212,6 +227,27 @@ begin
 exception
   when duplicate_table then null;
   when duplicate_object then null;
+end $$;
+
+-- Запись «ждёт подтверждения» — тоже обещанное пациенту время, и занимать его
+-- второй раз нельзя. Ограничение выше видело только подтверждённые записи.
+-- Новое заменяет его целиком; если в базе уже есть пересекающиеся
+-- неподтверждённые записи, блок откатывается и старое ограничение остаётся —
+-- миграция не падает, а в логе видно, какие записи развести вручную.
+do $$
+begin
+  alter table appointments drop constraint if exists no_overlapping_confirmed_staff_appointments;
+  alter table appointments add constraint no_overlapping_active_staff_appointments
+    exclude using gist (
+      clinic_id with =,
+      (coalesce(staff_id, '')) with =,
+      tstzrange(starts_at, ends_at, '[)') with &&
+    ) where (status <> 'cancelled');
+exception
+  when duplicate_table then null;
+  when duplicate_object then null;
+  when exclusion_violation then
+    raise notice 'Пересекающиеся записи «ждёт подтверждения» мешают новому ограничению: разведите их и повторите миграцию.';
 end $$;
 
 -- Картотека пациентов.
@@ -598,8 +634,7 @@ end $$;
 -- сборке нет; неработающая политика в файле опаснее её отсутствия, потому что
 -- создаёт ложное чувство защиты.
 
-insert into platform_members (user_id, role)
-select id, 'platform_owner'
-from admin_users
-where lower(email) = lower('Kanaagaat')
-on conflict (user_id) do update set role = excluded.role;
+-- Права суперадмина схема больше не выдаёт: логин, записанный здесь, получал бы
+-- доступ ко всем клиникам в любой базе, где кто-то заведёт такой логин.
+-- Выдаёт `npm run db:migrate` по переменной PLATFORM_OWNER_LOGIN.
+-- Уже выданные права этим не отзываются.

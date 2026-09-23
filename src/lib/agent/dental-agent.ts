@@ -2,9 +2,11 @@ import type { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { ToolLoopAgent, isStepCount, tool } from "ai";
 import { z } from "zod";
 import {
+  declinesOrHesitates,
   isAppointmentCancelIntent,
-  isAppointmentRescheduleIntent,
   isExplicitBookingConfirmation,
+  resolveSlotTimeBounds,
+  selectOfferedSlot,
 } from "@/lib/agent/booking-dialog";
 import {
   formatSlotLabel,
@@ -64,6 +66,8 @@ function safeToolText(value: string | undefined, fallback: string, maxLength = 5
 }
 
 export async function createDentalAgent(context: AgentContext) {
+  // Всё, что инструменты создадут позже этого момента, пациент ещё не видел.
+  const turnStartedAt = Date.now();
   const clinic = await dentalRepository.getClinic(context.clinicId);
   const settings = await dentalRepository.getAgentSettings(context.clinicId);
   // Подписи времени и цен в ответах инструментов — на языке ответа, как велит
@@ -237,27 +241,43 @@ export async function createDentalAgent(context: AgentContext) {
         },
       }),
       list_available_slots: tool({
-        description: "Показать только реально свободные интервалы. Если пациент назвал день, точное время или часть дня, обязательно передать onDate, preferredTime или timeOfDay. Пять возвращённых слотов — это пять ближайших, а не всё расписание.",
+        description: "Показать только реально свободные интервалы. Если пациент назвал день, точное время или часть дня, передай onDate, preferredTime или timeOfDay. Поля, которые пациент не называл, не передавай вовсе — не заполняй их пустыми строками или «00:00». Пять возвращённых слотов — это пять ближайших, а не всё расписание. Если в ответе есть note, перескажи его пациенту.",
         inputSchema: z.object({
           serviceId: z.string(),
           fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
           /** Искать только в эту дату, не переходя к следующим дням. */
-          onDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-          preferredTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
-          timeOfDay: z.enum(["morning", "afternoon", "evening"]).optional(),
-          staffId: z.string().max(200).optional(),
+          onDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional()
+            .describe("Только если пациент назвал конкретный день."),
+          preferredTime: z
+            .string()
+            .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+            .optional()
+            .describe("Только если пациент сам назвал точное время. Иначе не передавай."),
+          timeOfDay: z
+            .enum(["morning", "afternoon", "evening"])
+            .optional()
+            .describe("Только если пациент сам сказал «утром», «днём» или «вечером»."),
+          staffId: z.string().max(200).optional().describe("Только если пациент выбрал врача."),
           /** Идентификатор из find_my_appointments, если это перенос. */
-          rescheduleAppointmentId: z.string().max(200).optional(),
+          rescheduleAppointmentId: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("Только при переносе: идентификатор из find_my_appointments."),
         }),
-        execute: async ({
-          serviceId,
-          fromDate,
-          onDate,
-          preferredTime,
-          timeOfDay,
-          staffId,
-          rescheduleAppointmentId,
-        }) => {
+        execute: async (input) => {
+          // Модель присылает пустые строки вместо пропущенных полей — для кода
+          // это то же самое, что поле не передано.
+          const clean = (value: string | undefined) => value?.trim() || undefined;
+          const serviceId = input.serviceId.trim();
+          const fromDate = clean(input.fromDate);
+          const onDate = clean(input.onDate);
+          const staffId = clean(input.staffId);
+          const rescheduleAppointmentId = clean(input.rescheduleAppointmentId);
+
           const service = (await dentalRepository.listServices(context.clinicId))
             .find((item) => item.id === serviceId && item.isActive);
           if (!service) return { ok: false, reason: "Услуга недоступна" };
@@ -268,31 +288,44 @@ export async function createDentalAgent(context: AgentContext) {
           if (staffId && !chosen) {
             return { ok: false, reason: "Такой врач сейчас не принимает" };
           }
-          const exactMinute = preferredTime
-            ? preferredTime.split(":").map(Number).reduce((hour, minute) => hour * 60 + minute)
-            : null;
-          const timeBounds = exactMinute !== null
-            ? { minStartMinute: exactMinute, maxStartMinute: exactMinute }
-            : timeOfDay === "morning"
-              ? { minStartMinute: 0, maxStartMinute: 11 * 60 + 59 }
-              : timeOfDay === "afternoon"
-                ? { minStartMinute: 12 * 60, maxStartMinute: 17 * 60 + 59 }
-                : timeOfDay === "evening"
-                  ? { minStartMinute: 18 * 60, maxStartMinute: 23 * 60 + 59 }
-                  : {};
-          const slots = (await listAvailableSlots(
-            context.clinicId,
-            // Длительность приёма у врача может отличаться от каталожной.
-            serviceForStaff(service, chosen, clinic.pricingMode).durationMinutes,
-            5,
-            onDate ?? fromDate,
-            {
-              serviceId: service.id,
-              staffId: staffId ?? null,
-              ...timeBounds,
-              dateOnly: Boolean(onDate),
-            },
-          )).map((slot) => ({
+          const timeBounds = resolveSlotTimeBounds(
+            context.latestMessage,
+            input.preferredTime,
+            input.timeOfDay,
+          );
+          const search = (
+            bounds: { minStartMinute?: number; maxStartMinute?: number },
+            dateOnly: boolean,
+          ) =>
+            listAvailableSlots(
+              context.clinicId,
+              // Длительность приёма у врача может отличаться от каталожной.
+              serviceForStaff(service, chosen, clinic.pricingMode).durationMinutes,
+              5,
+              onDate ?? fromDate,
+              { serviceId: service.id, staffId: staffId ?? null, ...bounds, dateOnly },
+            );
+
+          // Пустой ответ модель пересказывает как «мест нет», и пациент уходит.
+          // Поэтому поиск расширяется ступенями, как в шаблонном ответе: сначала
+          // весь названный день без границы по времени, затем ближайшие дни, —
+          // а note говорит модели, что именно не нашлось.
+          let found = await search(timeBounds, Boolean(onDate));
+          let note: string | undefined;
+          const hasTimeBounds = timeBounds.minStartMinute !== undefined;
+          if (found.length === 0 && hasTimeBounds) {
+            found = await search({}, Boolean(onDate));
+            if (found.length) {
+              note = "На запрошенное время свободных окон нет. Это ближайшие свободные варианты — скажи пациенту, что названное время занято, и предложи их.";
+            }
+          }
+          if (found.length === 0 && onDate) {
+            found = await search({}, false);
+            if (found.length) {
+              note = "В названный день приёма нет: выходной или всё занято. Это ближайшие свободные варианты в следующие дни — скажи об этом пациенту и предложи их.";
+            }
+          }
+          const slots = found.map((slot) => ({
             ...slot,
             label: slotLabelWithStaff(
               formatSlotLabel(slot.startsAt, clinic.timezone, replyLanguage),
@@ -319,7 +352,12 @@ export async function createDentalAgent(context: AgentContext) {
               rescheduleAppointmentId: rescheduled?.appointmentId ?? null,
             });
           }
-          return { ok: true, slots, reschedules: rescheduled?.label ?? null };
+          return {
+            ok: true,
+            slots,
+            reschedules: rescheduled?.label ?? null,
+            ...(note ? { note } : {}),
+          };
         },
       }),
       create_appointment: tool({
@@ -503,27 +541,53 @@ export async function createDentalAgent(context: AgentContext) {
 
       reschedule_appointment: tool({
         description:
-          "Перенести будущую запись пациента на выбранный им слот. Слот должен быть из последнего list_available_slots, а последнее сообщение — содержать подтверждение.",
+          "Перенести будущую запись пациента на выбранный им слот. Слот должен быть из list_available_slots, который пациент уже видел в прошлом ответе, а последнее сообщение пациента — выбирать именно этот вариант или подтверждать его. В том же ответе, где ты нашёл варианты, переносить нельзя: сначала покажи их.",
         inputSchema: z.object({
           appointmentId: z.string().min(1).max(200),
           startsAt: z.string().datetime(),
         }),
         execute: async ({ appointmentId, startsAt }) => {
-          if (
-            !isExplicitBookingConfirmation(context.latestMessage) &&
-            !isAppointmentRescheduleIntent(context.latestMessage)
-          ) {
-            return { ok: false, reason: "Нет подтверждения переноса в последнем сообщении" };
-          }
           const draft = (await dentalRepository.getConversation(
             context.clinicId,
             context.conversationId,
           ))?.bookingDraft;
           const offered = draft?.offeredSlots.find((slot) => slot.startsAt === startsAt);
-          if (!offered) {
+          if (!draft || !offered) {
             return {
               ok: false,
               reason: "Это время не предлагалось пациенту — сначала вызови list_available_slots",
+            };
+          }
+          if (draft.rescheduleAppointmentId && draft.rescheduleAppointmentId !== appointmentId) {
+            return { ok: false, reason: "Варианты подбирались для переноса другой записи" };
+          }
+          // Перенос меняет уже обещанное время, поэтому правила те же, что у
+          // записи: пациент видел варианты и сам выбрал этот. Раньше хватало
+          // слов «хочу перенести» — и модель за один ход находила слоты и
+          // переносила приём на первый из них, которого пациент не видел.
+          // Варианты, найденные в этом же ответе, пациенту ещё не показаны.
+          if (Date.parse(draft.updatedAt) > turnStartedAt) {
+            return {
+              ok: false,
+              reason: "Сначала покажи пациенту варианты и дождись, какой он выберет",
+            };
+          }
+          const selection = selectOfferedSlot(
+            context.latestMessage,
+            draft.offeredSlots,
+            clinic.timezone,
+          );
+          const chosenNow =
+            selection.kind === "matched" &&
+            selection.slot.startsAt === startsAt &&
+            !declinesOrHesitates(context.latestMessage);
+          const confirmsChosen =
+            isExplicitBookingConfirmation(context.latestMessage) &&
+            draft.selectedStartsAt === startsAt;
+          if (!chosenNow && !confirmsChosen) {
+            return {
+              ok: false,
+              reason: "Пациент не выбрал это время — спроси, какой вариант ему подходит",
             };
           }
           const result = await reschedulePatientAppointment({

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { secretsMatch } from "@/lib/auth/session";
 import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
 import {
@@ -12,7 +13,7 @@ import {
   shouldDeliverWhatsAppReply,
   verifyMetaSignature,
 } from "@/lib/whatsapp/meta";
-import { resolveChannel, type WhatsAppChannel } from "@/lib/whatsapp/channels";
+import { resolveChannel, sendingToken, type WhatsAppChannel } from "@/lib/whatsapp/channels";
 import { runWhatsAppSingleFlight } from "@/lib/whatsapp/single-flight";
 import { recordDeliveryResult, recordDraft } from "@/lib/whatsapp/delivery";
 import { recordWhatsappStatusEvent } from "@/lib/usage/repository";
@@ -24,12 +25,8 @@ export async function GET(request: Request) {
   const mode = url.searchParams.get("hub.mode");
   const token = url.searchParams.get("hub.verify_token");
   const challenge = url.searchParams.get("hub.challenge");
-  if (
-    mode === "subscribe" &&
-    challenge &&
-    process.env.WHATSAPP_VERIFY_TOKEN &&
-    token === process.env.WHATSAPP_VERIFY_TOKEN
-  ) {
+  const expected = process.env.WHATSAPP_VERIFY_TOKEN;
+  if (mode === "subscribe" && challenge && expected && secretsMatch(token ?? "", expected)) {
     return new Response(challenge, { status: 200 });
   }
   return NextResponse.json({ error: "Webhook verification failed" }, { status: 403 });
@@ -218,6 +215,7 @@ export async function POST(request: Request) {
           patientPhone: message.from,
           message: message.body,
           externalId: message.externalId,
+          attachment: message.attachment,
           runtimeMode: runtimeStatus.mode,
         });
         const alreadyDelivered = await dentalRepository.hasDeliveredExternalReply(
@@ -232,7 +230,7 @@ export async function POST(request: Request) {
               message.from,
               reply.text,
               channel.phoneNumberId,
-              channel.accessToken ?? undefined,
+              sendingToken(channel),
             )
           : {
               sent: false as const,

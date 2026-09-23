@@ -69,7 +69,12 @@ async function sessionToken(request?: Request): Promise<string | null> {
       const index = part.indexOf("=");
       if (index === -1) continue;
       if (part.slice(0, index).trim() !== SESSION_COOKIE) continue;
-      return decodeURIComponent(part.slice(index + 1).trim());
+      // Испорченная кука («%E0%A4%A») — это «не вошёл», а не ошибка сервера.
+      try {
+        return decodeURIComponent(part.slice(index + 1).trim());
+      } catch {
+        return null;
+      }
     }
     return null;
   }

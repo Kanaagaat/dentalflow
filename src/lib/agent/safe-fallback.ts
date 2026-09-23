@@ -28,6 +28,7 @@ import type { AgentReply, AvailableSlot, DentalService } from "@/lib/domain-type
 
 const BOOKING_WORDS = [
   "запис",
+  "запиш",
   "свободн",
   "время",
   "когда можно",

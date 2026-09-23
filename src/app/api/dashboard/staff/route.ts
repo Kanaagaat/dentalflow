@@ -14,7 +14,7 @@ export async function POST(request: NextRequest) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = staffInputSchema.safeParse(await request.json())
+  const parsed = staffInputSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Проверьте имя сотрудника, услуги и рабочие часы." },

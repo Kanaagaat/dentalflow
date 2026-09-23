@@ -1,10 +1,16 @@
 import { z } from "zod"
 import { birthDateProblem, latestBirthDateKey } from "@/lib/data/birth-date"
 
-const timeRangeSchema = z.object({
-  start: z.string().regex(/^\d{2}:\d{2}$/),
-  end: z.string().regex(/^\d{2}:\d{2}$/),
-})
+/**
+ * Время «ЧЧ:ММ». Раньше проходило любое «99:99», и ошибку находила база —
+ * администратор получал 500 вместо объяснения. Конец раньше начала база тоже
+ * отвергает, поэтому и это проверяется здесь.
+ */
+const clockSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/)
+
+const timeRangeSchema = z
+  .object({ start: clockSchema, end: clockSchema })
+  .refine((range) => range.start < range.end, "Начало должно быть раньше конца")
 
 export const servicePriceSchema = z.object({
   type: z.enum(["fixed", "range"]),
@@ -15,18 +21,20 @@ export const servicePriceSchema = z.object({
 })
 
 export const serviceReferralSchema = z.object({
-  specialistName: z.string().min(1),
-  phone: z.string().min(1),
-  message: z.string().min(1),
+  specialistName: z.string().min(1).max(200),
+  phone: z.string().min(1).max(60),
+  message: z.string().min(1).max(1000),
 })
 
 export const serviceInputSchema = z.object({
-  name: z.string().min(1),
-  description: z.string(),
+  name: z.string().min(1).max(200),
+  description: z.string().max(2000),
   agentNotes: z.string().max(2000).optional(),
   isActive: z.boolean(),
   price: servicePriceSchema,
-  durationMinutes: z.number().int().min(0).max(600),
+  // 0 присылает экран для неактивной услуги (сохраняется как 15). Больше 240
+  // база не принимает: длиннее приём расписание на слоты не разложит.
+  durationMinutes: z.number().int().min(0).max(240),
   referral: serviceReferralSchema.nullable(),
 })
 
@@ -101,7 +109,7 @@ export const exceptionInputSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   type: z.enum(["day_off", "time_block", "extra_hours"]),
   range: timeRangeSchema.nullable(),
-  reason: z.string(),
+  reason: z.string().max(300),
 })
 
 export const agentSettingsSchema = z.object({
@@ -139,7 +147,7 @@ export const appointmentInputSchema = z.object({
   /** null — сотрудники в клинике не заведены, приём занимает всю клинику. */
   staffId: z.string().min(1).max(200).nullable().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  time: z.string().regex(/^\d{2}:\d{2}$/),
+  time: clockSchema,
   /** Пусто — берётся длительность услуги, у врача может быть своя. */
   durationMinutes: z.number().int().min(15).max(240).optional(),
   notes: z.string().trim().max(2000).optional(),

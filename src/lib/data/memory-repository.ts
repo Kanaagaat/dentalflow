@@ -297,7 +297,7 @@ export class MemoryDentalRepository implements DentalRepository {
     // Перенос проверяется тем же правилом, что и создание, — иначе поведение
     // разошлось бы с исключающим ограничением Postgres.
     const movesInTime =
-      next.status === "confirmed" &&
+      next.status !== "cancelled" &&
       (next.startsAt !== appointment.startsAt ||
         next.endsAt !== appointment.endsAt ||
         (next.staffId ?? null) !== (appointment.staffId ?? null) ||
@@ -310,7 +310,7 @@ export class MemoryDentalRepository implements DentalRepository {
     return appointment;
   }
 
-  /** Пересечение с чужим подтверждённым приёмом того же врача. */
+  /** Пересечение с чужим неотменённым приёмом того же врача. */
   private hasOverlap(
     clinicId: string,
     candidate: Pick<Appointment, "startsAt" | "endsAt" | "staffId">,
@@ -321,7 +321,7 @@ export class MemoryDentalRepository implements DentalRepository {
     const staffId = candidate.staffId ?? null;
     return state().appointments.some((item) => {
       if (item.clinicId !== clinicId || item.id === ignoreId) return false;
-      if (item.status !== "confirmed") return false;
+      if (item.status === "cancelled") return false;
       if ((item.staffId ?? null) !== staffId) return false;
       return (
         startsAt < new Date(item.endsAt).getTime() &&
@@ -659,7 +659,8 @@ export class MemoryDentalRepository implements DentalRepository {
   async markHandoff(clinicId: string, conversationId: string, reason: string) {
     const conversation = this.live(clinicId, conversationId);
     if (!conversation) throw new Error("Диалог не найден");
-    conversation.status = "waiting_human";
+    // Как и в Postgres: диалог у сотрудника остаётся у сотрудника.
+    if (conversation.status !== "human_active") conversation.status = "waiting_human";
     conversation.handoffReason = reason;
   }
 

@@ -12,7 +12,7 @@ import { isDialablePhone } from "@/lib/data/phone";
 import { dentalRepository } from "@/lib/data/repository";
 import type { AgentSettings, MessageDeliveryStatus } from "@/lib/domain-types";
 import { sendWhatsAppText, type WhatsAppDeliveryResult } from "@/lib/whatsapp/meta";
-import { primaryChannel } from "@/lib/whatsapp/channels";
+import { primaryChannel, sendingToken } from "@/lib/whatsapp/channels";
 import { registerOutboundWhatsApp } from "@/lib/usage/repository";
 import type { WhatsAppCategory } from "@/lib/usage/types";
 
@@ -168,7 +168,7 @@ export async function deliverMessage(input: {
     input.to.replace(/\D/g, ""),
     input.body,
     phoneNumberId,
-    channel?.accessToken ?? undefined,
+    channel ? sendingToken(channel) : undefined,
   );
   return await recordDeliveryResult({
     ...input,

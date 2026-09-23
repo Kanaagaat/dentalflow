@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getConfiguredAgentMode } from "@/lib/agent/agent-mode";
+import { attachmentBody, type PatientAttachment } from "@/lib/agent/attachments";
 import type { AgentSettings } from "@/lib/domain-types";
 import type {
   WhatsAppCategory,
@@ -109,6 +110,16 @@ interface MetaTextMessage {
   timestamp: string;
   type: string;
   text?: { body?: string };
+  /** Нажатая кнопка или пункт списка из интерактивного сообщения. */
+  interactive?: {
+    button_reply?: { title?: string };
+    list_reply?: { title?: string };
+  };
+  /** Кнопка быстрого ответа в шаблоне (например, в напоминании). */
+  button?: { text?: string };
+  image?: { caption?: string };
+  video?: { caption?: string };
+  document?: { caption?: string };
 }
 
 interface MetaWebhookPayload {
@@ -167,6 +178,55 @@ export interface IncomingWhatsAppMessage {
   patientName: string;
   body: string;
   phoneNumberId: string;
+  /** Голосовое, фото и прочее, что агент прочитать не может. */
+  attachment?: PatientAttachment;
+}
+
+const ATTACHMENT_TYPES = new Set<PatientAttachment>([
+  "audio",
+  "image",
+  "video",
+  "document",
+  "location",
+  "contacts",
+]);
+
+/**
+ * Текст входящего сообщения и вид вложения.
+ *
+ * Нажатая кнопка — это текст пациента, просто набранный не им. Голосовое,
+ * фото, документ — вложение: его кладём в переписку подписью, и агент просит
+ * написать текстом. Реакции, стикеры и служебные события ответа не требуют —
+ * на поставленный «👍» агент писать не должен.
+ */
+function readIncoming(
+  message: MetaTextMessage,
+): { body: string; attachment?: PatientAttachment } | null {
+  if (message.type === "text") {
+    const body = message.text?.body?.trim();
+    return body ? { body } : null;
+  }
+  if (message.type === "interactive") {
+    const title =
+      message.interactive?.button_reply?.title?.trim() ||
+      message.interactive?.list_reply?.title?.trim();
+    return title ? { body: title } : null;
+  }
+  if (message.type === "button") {
+    const text = message.button?.text?.trim();
+    return text ? { body: text } : null;
+  }
+  const kind = message.type as PatientAttachment;
+  if (!ATTACHMENT_TYPES.has(kind)) return null;
+  const caption =
+    kind === "image"
+      ? message.image?.caption
+      : kind === "video"
+        ? message.video?.caption
+        : kind === "document"
+          ? message.document?.caption
+          : undefined;
+  return { body: attachmentBody(kind, caption), attachment: kind };
 }
 
 /**
@@ -209,8 +269,15 @@ async function whatsappApiFailure(response: Response): Promise<WhatsAppDeliveryR
 async function postWhatsAppMessage(
   phoneNumberId: string,
   payload: unknown,
-  accessToken?: string,
+  accessToken?: string | null,
 ): Promise<WhatsAppDeliveryResult> {
+  // `null` — у канала есть свой токен, но он не расшифровывается. Общий токен
+  // из окружения здесь не подставляется: сообщение ушло бы под чужими доступами.
+  if (accessToken === null) {
+    const hint =
+      "Токен номера WhatsApp в базе не расшифровывается: проверьте WHATSAPP_TOKEN_KEY или сохраните токен канала заново.";
+    return { sent: false as const, reason: "Channel token is unreadable", hint };
+  }
   const token = accessToken?.trim() || process.env.WHATSAPP_ACCESS_TOKEN;
   if (!token || !phoneNumberId) {
     return {
@@ -279,14 +346,15 @@ export function extractTextMessages(rawPayload: unknown): IncomingWhatsAppMessag
       const name = value?.contacts?.[0]?.profile?.name ?? "Пациент WhatsApp";
       const phoneNumberId = value?.metadata?.phone_number_id ?? "";
       for (const message of value?.messages ?? []) {
-        const body = message.text?.body?.trim();
-        if (message.type !== "text" || !body) continue;
+        const incoming = readIncoming(message);
+        if (!incoming || !message.id || !message.from) continue;
         result.push({
           externalId: message.id,
           from: message.from,
           patientName: name,
-          body,
+          body: incoming.body,
           phoneNumberId,
+          ...(incoming.attachment ? { attachment: incoming.attachment } : {}),
         });
       }
     }
@@ -466,7 +534,7 @@ export async function sendWhatsAppText(
   to: string,
   body: string,
   phoneNumberId: string,
-  accessToken?: string,
+  accessToken?: string | null,
 ) {
   return postWhatsAppMessage(
     phoneNumberId,
@@ -487,7 +555,7 @@ export async function sendWhatsAppTemplate(input: {
   templateName: string;
   languageCode: string;
   bodyParameters: string[];
-  accessToken?: string;
+  accessToken?: string | null;
 }) {
   if (!input.phoneNumberId || !input.templateName) {
     return { sent: false, reason: "WhatsApp template credentials are not configured" };

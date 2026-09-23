@@ -1,6 +1,7 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { listBusyAppointments } from "@/lib/agent/sandbox";
 import {
+  serviceForStaff,
   staffDayRule,
   staffForService,
   staffLabel,
@@ -96,6 +97,13 @@ export interface SlotSearchOptions {
   maxStartMinute?: number | null;
   /** Не переходить к следующим дням, если пациент сказал «в этот день». */
   dateOnly?: boolean;
+  /**
+   * Длительность задана вызывающим явно — например, администратор сам указал
+   * её в форме записи. Без флага у каждого врача берётся его собственная
+   * длительность услуги (режим цен «по врачам»): приём, который у ортодонта
+   * идёт 90 минут, не должен бронироваться на 30 по каталогу.
+   */
+  fixedDuration?: boolean;
 }
 
 export async function listAvailableSlots(
@@ -107,14 +115,24 @@ export async function listAvailableSlots(
 ): Promise<AvailableSlot[]> {
   // Один параллельный заход в базу вместо пяти последовательных: подбор слотов
   // стоит на пути ответа пациенту, и лишние round-trip'ы здесь видны как задержка.
-  const [clinic, rules, allAppointments, exceptions, allStaff] = await Promise.all([
+  const [clinic, rules, allAppointments, exceptions, allStaff, services] = await Promise.all([
     dentalRepository.getClinic(clinicId),
     dentalRepository.listAvailability(clinicId),
     listBusyAppointments(clinicId),
     dentalRepository.listAvailabilityExceptions(clinicId),
     dentalRepository.listStaff(clinicId),
+    dentalRepository.listServices(clinicId),
   ]);
-  const appointments = allAppointments.filter((item) => item.status === "confirmed");
+  // Время занимает любая неотменённая запись: «ждёт подтверждения» — это тоже
+  // пациент, которому обещали это время.
+  const appointments = allAppointments.filter((item) => item.status !== "cancelled");
+  const service = options.serviceId
+    ? services.find((item) => item.id === options.serviceId)
+    : undefined;
+  const durationFor = (provider: StaffMember | null): number =>
+    !options.fixedDuration && service && provider
+      ? serviceForStaff(service, provider, clinic.pricingMode).durationMinutes
+      : durationMinutes;
 
   const activeStaff = allStaff.filter((item) => item.isActive);
   let providers: Array<StaffMember | null>;
@@ -160,6 +178,7 @@ export async function listAvailableSlots(
     const dayCandidates: AvailableSlot[] = [];
 
     for (const provider of providers) {
+      const duration = durationFor(provider);
       const rule = staffDayRule(provider, rules, weekday);
       const periods: Array<{ start: number; end: number; respectsBreak: boolean }> = [];
       if (rule?.enabled) {
@@ -192,8 +211,8 @@ export async function listAvailableSlots(
         : appointments;
 
       for (const period of periods) {
-        for (let value = period.start; value + durationMinutes <= period.end; value += slotStep) {
-          const slotEnd = value + durationMinutes;
+        for (let value = period.start; value + duration <= period.end; value += slotStep) {
+          const slotEnd = value + duration;
           if (options.minStartMinute !== undefined && options.minStartMinute !== null) {
             if (value < options.minStartMinute) continue;
           }
@@ -480,7 +499,7 @@ export async function checkAppointmentSlot(
   // базе. Запись без врача занимает всю клинику: такие остались от времён, когда
   // сотрудников ещё не заводили.
   const busy = allAppointments.filter((item) => {
-    if (item.status !== "confirmed") return false;
+    if (item.status === "cancelled") return false;
     if (item.id === input.ignoreAppointmentId) return false;
     if (!provider) return true;
     return !item.staffId || item.staffId === provider.id;
