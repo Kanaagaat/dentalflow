@@ -26,14 +26,20 @@ const PUBLIC_PAGES = new Set([
 
 /**
  * Публичные endpoint'ы. Каждый защищён собственным механизмом:
- * webhook — подписью Meta (`WHATSAPP_APP_SECRET`), health и напоминания —
- * `CRON_SECRET`, вход — самим паролем.
+ * webhook — подписью Meta (`WHATSAPP_APP_SECRET`), health и задачи
+ * планировщика — `CRON_SECRET`, вход — самим паролем.
+ *
+ * Планировщик приходит без куки сессии. Адрес из `vercel.json`, не попавший
+ * сюда, получает 401 от этого файла и молча не выполняется: так суточный
+ * возврат диалогов агенту не работал ни разу. Тест `proxy.test.ts` сверяет
+ * этот список с `vercel.json`.
  */
 const PUBLIC_API_PREFIXES = [
   "/api/auth/",
   "/api/whatsapp/webhook",
   "/api/whatsapp/health",
   "/api/reminders/run",
+  "/api/agent/release-handoffs",
 ];
 
 export function proxy(request: NextRequest) {

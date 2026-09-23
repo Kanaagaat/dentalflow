@@ -7,7 +7,7 @@ export async function POST(request: NextRequest) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = exceptionInputSchema.safeParse(await request.json())
+  const parsed = exceptionInputSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Укажите дату и тип исключения." },

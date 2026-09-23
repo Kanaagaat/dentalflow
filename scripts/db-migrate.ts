@@ -52,6 +52,24 @@ async function main() {
   await query(schema);
   console.log(color.green("+ Таблицы и индексы на месте"));
 
+  // Права суперадмина — явный шаг оператора, а не строка в схеме: логин в
+  // схеме получал бы доступ ко всем клиникам в любой базе, где его заведут.
+  const platformOwner = process.env.PLATFORM_OWNER_LOGIN?.trim();
+  if (platformOwner) {
+    const granted = await query<{ user_id: string }>(
+      `insert into platform_members (user_id, role)
+       select id, 'platform_owner' from admin_users where lower(email) = lower($1)
+       on conflict (user_id) do update set role = excluded.role
+       returning user_id`,
+      [platformOwner],
+    );
+    console.log(
+      granted.length
+        ? color.green(`+ ${platformOwner}: доступ к внутренней панели выдан`)
+        : color.yellow(`Логин ${platformOwner} не найден — доступ к внутренней панели не выдан.`),
+    );
+  }
+
   console.log("Проверяю клинику…");
   await bootstrapClinic(PRIMARY_CLINIC_ID);
   console.log(color.green(`+ Клиника ${PRIMARY_CLINIC_ID}, график и настройки готовы`));

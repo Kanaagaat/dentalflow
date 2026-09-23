@@ -14,7 +14,7 @@ export async function PATCH(request: NextRequest) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = clinicProfileSchema.partial().safeParse(await request.json())
+  const parsed = clinicProfileSchema.partial().safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Проверьте название клиники, контакты и часовой пояс." },

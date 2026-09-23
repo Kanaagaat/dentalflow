@@ -275,6 +275,17 @@ describe("Postgres-репозиторий", { skip: hasDatabase() ? false : "DAT
     assert.equal(released.handoffReason, null);
   });
 
+  test("передача человеку не отнимает диалог у сотрудника", async () => {
+    await postgres.takeConversation(CLINIC, "wa_77000000000");
+    await postgres.markHandoff(CLINIC, "wa_77000000000", "Ответ не доставлен");
+
+    const conversation = await postgres.getConversation(CLINIC, "wa_77000000000");
+    assert.equal(conversation?.status, "human_active");
+    assert.equal(conversation?.handoffReason, "Ответ не доставлен");
+
+    await postgres.releaseConversation(CLINIC, "wa_77000000000");
+  });
+
   test("настройки агента сохраняются и читаются одинаково с памятью", async () => {
     const memory = new MemoryDentalRepository();
     const data = emptyClinicData();

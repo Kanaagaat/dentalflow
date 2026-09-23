@@ -15,7 +15,7 @@ export async function PATCH(
   if (denied) return denied
 
   const { id } = await params
-  const parsed = staffInputSchema.partial().safeParse(await request.json())
+  const parsed = staffInputSchema.partial().safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Проверьте имя сотрудника, услуги и рабочие часы." },

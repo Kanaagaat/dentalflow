@@ -28,7 +28,7 @@ export async function PUT(request: Request) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = inputSchema.safeParse(await request.json());
+  const parsed = inputSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Выберите напоминание за 1 или 2 часа." }, { status: 400 });
   }

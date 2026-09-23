@@ -14,6 +14,7 @@
  *   - rate limits bound the damage of a loop or of a successful jailbreak.
  */
 
+import { declinesOrHesitates } from "@/lib/agent/booking-dialog";
 import { dentalRepository } from "@/lib/data/repository";
 import { recordSecurityEvent } from "@/lib/security/audit";
 import type { GuardAction } from "@/lib/security/types";
@@ -32,7 +33,7 @@ export interface ToolContext {
 export type Authorization = { ok: true } | { ok: false; code: string; reason: string };
 
 const CONFIRMATION =
-  /(?<![\p{L}\p{N}])(?:да|дa|подтверждаю|подтверждаем|согласен|согласна|согласны|запишите|записывайте|оформляйте|оформите|бронируйте|подходит|устраивает|иә|макул|yes|confirm|confirmed|book it|ok(?:ay)?)(?![\p{L}\p{N}])/iu;
+  /(?<![\p{L}\p{N}])(?:да|дa|ага|ок|окей|подтверждаю|подтверждаем|согласен|согласна|согласны|не\s+против|запишите|записывайте|оформляйте|оформите|бронируйте|подходит|устраивает|иә|макул|yes|confirm|confirmed|book it|ok(?:ay)?)(?![\p{L}\p{N}])/iu;
 
 /**
  * Лимиты подобраны так, чтобы ограничить цикл, а не живого пациента.
@@ -84,9 +85,15 @@ function deny(context: ToolContext, tool: string, code: string, reason: string):
   return { ok: false, code, reason };
 }
 
-/** Explicit "yes" from the patient, in the patient's own last message. */
+/**
+ * Explicit "yes" from the patient, in the patient's own last message.
+ *
+ * «Не устраивает» и «давайте я подумаю» содержат слова из списка согласий, но
+ * согласием не являются — отказ и сомнение отсекает та же проверка, что и в
+ * детерминированном сценарии записи.
+ */
 export function hasExplicitConfirmation(message: string): boolean {
-  return CONFIRMATION.test(message);
+  return CONFIRMATION.test(message) && !declinesOrHesitates(message);
 }
 
 /**

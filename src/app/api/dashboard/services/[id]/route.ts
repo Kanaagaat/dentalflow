@@ -11,7 +11,7 @@ export async function PATCH(
   if (denied) return denied
 
   const { id } = await params
-  const parsed = serviceInputSchema.partial().safeParse(await request.json())
+  const parsed = serviceInputSchema.partial().safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Проверьте поля услуги: название, цену и длительность." },
@@ -35,7 +35,9 @@ export async function PATCH(
       isActive: parsed.data.isActive ?? existing.isActive,
       price: parsed.data.price ?? existing.price,
       durationMinutes: parsed.data.durationMinutes ?? existing.durationMinutes,
-      referral: parsed.data.referral ?? existing.referral,
+      // null — направление убрали (услугу снова оказывают сами). Через `??`
+      // null подменялся старым направлением, и снять его было невозможно.
+      referral: "referral" in parsed.data ? (parsed.data.referral ?? null) : existing.referral,
     },
     id
   )

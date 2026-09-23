@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   const { user, denied } = await requireSession(request)
   if (denied) return denied
 
-  const parsed = vacationSchema.safeParse(await request.json());
+  const parsed = vacationSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Укажите даты начала и окончания отпуска." }, { status: 400 });
   }

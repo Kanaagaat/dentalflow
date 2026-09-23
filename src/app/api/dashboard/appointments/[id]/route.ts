@@ -36,7 +36,7 @@ export async function PATCH(
   if (denied) return denied
 
   const { id } = await params;
-  const parsed = patchSchema.safeParse(await request.json());
+  const parsed = patchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Проверьте заметку или статус записи." }, { status: 400 });
   }
@@ -84,7 +84,15 @@ export async function PATCH(
       ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
     });
     return NextResponse.json(mapCoreAppointment(appointment, await loadAppointmentLookup(user.clinicId)));
-  } catch {
+  } catch (error) {
+    // Вернуть отменённую запись на занятое время не даёт ограничение базы —
+    // это конфликт, а не «запись не найдена».
+    if (error instanceof Error && error.message.includes("занято")) {
+      return NextResponse.json(
+        { error: "Это время уже занято другой записью." },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: "Запись не найдена." }, { status: 404 });
   }
 }

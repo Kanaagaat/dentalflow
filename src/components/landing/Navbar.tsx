@@ -7,7 +7,6 @@ import styles from "./Landing.module.css"
 
 const LINKS = [
   { href: "#crm", label: "Как работает" },
-  { href: "#demo", label: "Демо" },
   { href: "#ai", label: "AI-агент" },
   { href: "#benefits", label: "Преимущества" },
 ]
