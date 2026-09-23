@@ -1821,3 +1821,27 @@
     scroll-behavior: auto;
   }
 }
+
+/*
+ * Пять карточек преимуществ: четыре в ряд и пятая, акцентная, на всю ширину.
+ * С auto-fit пятая оставалась одна во втором ряду и выглядела забытой.
+ */
+.benefitsGrid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.benefitAccent {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 860px) {
+  .benefitsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .benefitsGrid {
+    grid-template-columns: 1fr;
+  }
+}

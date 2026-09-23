@@ -152,7 +152,7 @@ export function AgentSettingsScreen() {
       ) : null}
 
       {draft ? (
-        <div className={styles.page}>
+        <div className={isDirty ? `${styles.page} ${styles.pageWithSaveBar}` : styles.page}>
           <div className={styles.status} aria-live="polite">
             {saveError ? <FormMessage tone="danger">{saveError}</FormMessage> : null}
             {isSaved && !isDirty ? (
@@ -197,12 +197,10 @@ export function AgentSettingsScreen() {
               />
             </fieldset>
             <p className={styles.note}>
-              Во всех режимах медицинские вопросы, экстренные формулировки и просьбы
-              позвать человека всегда передаются администратору.
-            </p>
-            <p className={styles.note}>
-              Пока не подключена общая база, глобальная аварийная остановка на Vercel
-              выполняется через переменную AGENT_DEFAULT_MODE=paused и новый deployment.
+              Во всех режимах агент передаёт администратору просьбы позвать человека и
+              сообщения о срочном состоянии: кровотечение, отёк лица, высокая
+              температура, «не могу терпеть». Обычную жалобу на зубную боль агент
+              ведёт сам — предлагает осмотр и ближайшее время.
             </p>
           </Panel>
 
@@ -341,6 +339,20 @@ export function AgentSettingsScreen() {
               </p>
             </div>
           </Panel>
+        </div>
+      ) : null}
+
+      {/*
+        На телефоне кнопка «Сохранить» в шапке уезжает за экран, пока владелец
+        правит тексты внизу длинной формы. Полоса над нижним меню появляется
+        только при несохранённых изменениях.
+      */}
+      {draft && isDirty ? (
+        <div className={styles.mobileSaveBar}>
+          <span className={styles.dirtyHint}>Есть несохранённые изменения</span>
+          <Button variant="primary" onClick={handleSave} isBusy={isSaving}>
+            {isSaving ? "Сохраняем…" : "Сохранить"}
+          </Button>
         </div>
       ) : null}
     </>
