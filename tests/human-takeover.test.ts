@@ -106,7 +106,9 @@ test("взятый администратором диалог агент не �
   );
 });
 
-test("ожидание человека подтверждается один раз, а не на каждое сообщение", async () => {
+test("после «подключаю администратора» агент больше не пишет пациенту", async () => {
+  // Каждое исходящее сообщение платное. Передавая диалог, агент уже сказал,
+  // что ответит администратор, — «Сообщение получено…» следом повторяло то же.
   const conversationId = "wa_77002223344";
   const send = (message: string) =>
     processPatientMessage({
@@ -117,12 +119,30 @@ test("ожидание человека подтверждается один р
       message,
     });
 
-  await send("позовите администратора");
-  const second = await send("вы тут?");
-  const third = await send("ответьте пожалуйста");
+  const handoff = await send("позовите администратора");
+  assert.match(handoff.text, /администратор/);
+  assert.equal((await send("вы тут?")).silent, true);
+  assert.equal((await send("ответьте пожалуйста")).silent, true);
+});
 
-  assert.equal(second.silent, undefined);
-  assert.equal(third.silent, true);
+test("если о передаче пациенту не сообщали, подтверждение уходит один раз", async () => {
+  // Например, ответ агента не доставился, и диалог ушёл человеку молча.
+  const conversationId = "wa_77002223355";
+  await dentalRepository.ensureConversation(PRIMARY_CLINIC_ID, conversationId, "Пациент", "77002223355");
+  await dentalRepository.markHandoff(PRIMARY_CLINIC_ID, conversationId, "Ответ не доставлен");
+  const send = (message: string) =>
+    processPatientMessage({
+      clinicId: PRIMARY_CLINIC_ID,
+      conversationId,
+      patientName: "Пациент",
+      patientPhone: "77002223355",
+      message,
+    });
+
+  const first = await send("вы тут?");
+  assert.equal(first.silent, undefined);
+  assert.match(first.text, /администратор/);
+  assert.equal((await send("ответьте пожалуйста")).silent, true);
 });
 
 test("ответ сотрудника из приложения WhatsApp выключает агента", async () => {

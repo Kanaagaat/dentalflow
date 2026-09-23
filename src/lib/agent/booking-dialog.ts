@@ -669,8 +669,16 @@ export function findSlotProposedInText(
   timeZone: string,
   now = new Date(),
 ): AvailableSlot | null {
+  // Считаются только времена из предложенных вариантов. В ответе о переносе
+  // рядом с новым временем стоит и текущая запись («сейчас — 17:00, свободно
+  // 18:00»), и раньше два времени в тексте означали «список»: «да» пациента
+  // натыкалось на «сначала выберите вариант», и перенос стоил лишних
+  // сообщений — а каждое сообщение клинике платное.
+  const offered = new Set(slots.map((slot) => localSlotParts(slot, timeZone).time));
   const times = new Set(
-    [...text.matchAll(CLOCK_TIME)].map((match) => `${match[1].padStart(2, "0")}:${match[2]}`),
+    [...text.matchAll(CLOCK_TIME)]
+      .map((match) => `${match[1].padStart(2, "0")}:${match[2]}`)
+      .filter((time) => offered.has(time)),
   );
   if (times.size !== 1) return null;
   const [time] = times;

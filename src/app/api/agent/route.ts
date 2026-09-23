@@ -60,7 +60,7 @@ export async function POST(request: Request) {
   // пустой пузырь выглядел бы как сбой. Здесь тишину нужно назвать словами.
   return NextResponse.json(
     reply.silent
-      ? { ...reply, text: "Агент молчит: диалог уже ведёт администратор." }
+      ? { ...reply, text: reply.silentReason ?? "Агент молчит: диалог уже ведёт администратор." }
       : reply,
   );
 }
