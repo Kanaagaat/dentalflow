@@ -93,6 +93,7 @@ test("сообщение со своего номера попадает в ди
   assert.deepEqual(await response.json(), {
     ok: true,
     processed: 1,
+    queued: 0,
     skipped: 0,
     humanReplies: 0,
     historyImported: 0,
@@ -117,6 +118,7 @@ test("сообщение с чужого номера не создаёт диа
   assert.deepEqual(await response.json(), {
     ok: true,
     processed: 0,
+    queued: 0,
     skipped: 1,
     humanReplies: 0,
     historyImported: 0,

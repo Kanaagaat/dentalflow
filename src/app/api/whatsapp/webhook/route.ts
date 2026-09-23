@@ -1,21 +1,16 @@
 import { NextResponse } from "next/server";
 import { secretsMatch } from "@/lib/auth/session";
-import { processPatientMessage } from "@/lib/agent/process-message";
 import { dentalRepository } from "@/lib/data/repository";
 import {
   extractHistoryMessages,
   extractOutgoingEchoes,
   extractStatusEvents,
   extractTextMessages,
-  getWhatsAppRuntimeStatus,
-  isRetryableWhatsAppFailure,
-  sendWhatsAppText,
-  shouldDeliverWhatsAppReply,
   verifyMetaSignature,
 } from "@/lib/whatsapp/meta";
-import { resolveChannel, sendingToken, type WhatsAppChannel } from "@/lib/whatsapp/channels";
-import { runWhatsAppSingleFlight } from "@/lib/whatsapp/single-flight";
-import { recordDeliveryResult, recordDraft } from "@/lib/whatsapp/delivery";
+import { resolveChannel, type WhatsAppChannel } from "@/lib/whatsapp/channels";
+import { handleIncomingMessage } from "@/lib/whatsapp/incoming";
+import { enqueueIncomingMessage } from "@/lib/whatsapp/incoming-queue";
 import { recordWhatsappStatusEvent } from "@/lib/usage/repository";
 
 export const runtime = "nodejs";
@@ -67,19 +62,8 @@ export async function POST(request: Request) {
     return resolved;
   }
 
-  // Режим агента у каждой клиники свой, но в пакете он нужен по разу на клинику.
-  const settingsByClinic = new Map<string, Awaited<
-    ReturnType<typeof dentalRepository.getAgentSettings>
-  >>();
-  async function settingsFor(clinicId: string) {
-    const cached = settingsByClinic.get(clinicId);
-    if (cached) return cached;
-    const settings = await dentalRepository.getAgentSettings(clinicId);
-    settingsByClinic.set(clinicId, settings);
-    return settings;
-  }
-
   let processed = 0;
+  let queued = 0;
   let skipped = 0;
   let humanReplies = 0;
   let historyImported = 0;
@@ -200,117 +184,34 @@ export async function POST(request: Request) {
       continue;
     }
 
-    const clinicId = channel.clinicId;
-    const settings = await settingsFor(clinicId);
-    const runtimeStatus = getWhatsAppRuntimeStatus(settings.mode);
-    lastMode = runtimeStatus.mode;
-
-    const flight = await runWhatsAppSingleFlight(
-      `${clinicId}:${message.externalId}`,
-      async () => {
-        const reply = await processPatientMessage({
-          clinicId,
-          conversationId: `wa_${message.from}`,
-          patientName: message.patientName,
-          patientPhone: message.from,
-          message: message.body,
-          externalId: message.externalId,
-          attachment: message.attachment,
-          runtimeMode: runtimeStatus.mode,
-        });
-        const alreadyDelivered = await dentalRepository.hasDeliveredExternalReply(
-          clinicId,
-          message.externalId,
-        );
-        const shouldSend =
-          !reply.silent &&
-          shouldDeliverWhatsAppReply(runtimeStatus.mode, alreadyDelivered);
-        const delivery = shouldSend
-          ? await sendWhatsAppText(
-              message.from,
-              reply.text,
-              channel.phoneNumberId,
-              sendingToken(channel),
-            )
-          : {
-              sent: false as const,
-              reason: alreadyDelivered
-                ? "Reply already delivered"
-                : `Agent mode: ${runtimeStatus.mode}`,
-            };
-        if (delivery.sent) {
-          await dentalRepository.markExternalReplyDelivered(
-            clinicId,
-            message.externalId,
-          );
-        }
-        const retryableFailure =
-          shouldSend && !delivery.sent && isRetryableWhatsAppFailure(delivery);
-
-        // Результат отправки пишется рядом с ответом агента: в админке видно
-        // «не доставлено» и причину, а не молчащий номер.
-        const conversationId = `wa_${message.from}`;
-        const replyMessage = await dentalRepository.findReplyMessage(
-          clinicId,
-          message.externalId,
-        );
-        if (replyMessage) {
-          if (shouldSend || alreadyDelivered) {
-            const outcome = await recordDeliveryResult({
-              clinicId,
-              conversationId,
-              messageId: replyMessage.id,
-              delivery: alreadyDelivered ? { sent: true } : delivery,
-              phoneNumberId: channel.phoneNumberId,
-              categoryHint: "service",
-            });
-            // Постоянный отказ — это потерянное обращение: диалог уходит
-            // человеку. Временный отказ Meta повторит сама.
-            if (outcome.status === "failed" && !retryableFailure) {
-              await dentalRepository.markHandoff(
-                clinicId,
-                conversationId,
-                `Ответ не доставлен: ${outcome.error ?? "причина неизвестна"}`,
-              );
-            }
-          } else {
-            await recordDraft({
-              clinicId,
-              conversationId,
-              messageId: replyMessage.id,
-              mode: runtimeStatus.mode,
-            });
-          }
-        }
-
-        if (shouldSend && !delivery.sent) {
-          console.error("[whatsapp-webhook] reply was not delivered", {
-            clinicId,
-            mode: runtimeStatus.mode,
-            reason: delivery.reason,
-            metaCode: "metaCode" in delivery ? delivery.metaCode : null,
-            metaSubcode: "metaSubcode" in delivery ? delivery.metaSubcode : null,
-          });
-        }
-        return { retryableFailure };
-      },
-    );
-    processed += 1;
-    if (flight.value.retryableFailure) {
-      hasRetryableDeliveryFailure = true;
+    // Ответ агента готовится в очереди: Meta получает 200 сразу, а не после
+    // того, как модель подумала. Эхо, статусы и история выше уже сохранены —
+    // агент увидит диалог в актуальном состоянии.
+    const job = { clinicId: channel.clinicId, message };
+    if (await enqueueIncomingMessage(job)) {
+      queued += 1;
+      processed += 1;
+      continue;
     }
+
+    // Очередь недоступна (локально, в тестах, сбой публикации) — обрабатываем
+    // сами, как до очереди: временный отказ Meta тогда повторит сама Meta.
+    const result = await handleIncomingMessage(job, { channel });
+    processed += 1;
+    if (result.mode) lastMode = result.mode;
+    if (result.retryableFailure) hasRetryableDeliveryFailure = true;
   }
 
   console.info("[whatsapp-webhook] event processed", {
     incomingTextMessages: incoming.length,
     processed,
+    queued,
     skipped,
     humanReplies,
     historyMessages: historyMessages.length,
     historyImported,
     historyProgress: lastHistoryProgress,
     statusEvents: statuses.length,
-    clinics: settingsByClinic.size,
     mode: lastMode,
   });
 
@@ -318,6 +219,7 @@ export async function POST(request: Request) {
     {
       ok: !hasRetryableDeliveryFailure,
       processed,
+      queued,
       skipped,
       humanReplies,
       historyImported,
