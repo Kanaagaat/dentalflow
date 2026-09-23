@@ -9,5 +9,16 @@
       "path": "/api/agent/release-handoffs",
       "schedule": "0 23 * * *"
     }
-  ]
+  ],
+  "functions": {
+    "src/app/api/queues/whatsapp-incoming/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "whatsapp-incoming",
+          "maxDeliveries": 6
+        }
+      ]
+    }
+  }
 }

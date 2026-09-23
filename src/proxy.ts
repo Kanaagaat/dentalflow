@@ -27,7 +27,8 @@ const PUBLIC_PAGES = new Set([
 /**
  * Публичные endpoint'ы. Каждый защищён собственным механизмом:
  * webhook — подписью Meta (`WHATSAPP_APP_SECRET`), health и задачи
- * планировщика — `CRON_SECRET`, вход — самим паролем.
+ * планировщика — `CRON_SECRET`, вход — самим паролем, потребители очереди —
+ * отсутствием публичного адреса.
  *
  * Планировщик приходит без куки сессии. Адрес из `vercel.json`, не попавший
  * сюда, получает 401 от этого файла и молча не выполняется: так суточный
@@ -40,6 +41,9 @@ const PUBLIC_API_PREFIXES = [
   "/api/whatsapp/health",
   "/api/reminders/run",
   "/api/agent/release-handoffs",
+  // Потребители Vercel Queues: публичного адреса у них нет, вызывает их только
+  // инфраструктура очередей — и без куки сессии.
+  "/api/queues/",
 ];
 
 export function proxy(request: NextRequest) {
