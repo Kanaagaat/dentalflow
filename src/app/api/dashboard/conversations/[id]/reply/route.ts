@@ -58,7 +58,9 @@ export async function POST(
         { status: 400 }
       )
     }
-    if (draft.deliveryStatus === "sent") {
+    // Отправить можно только черновик или то, что Meta не приняла. «Доставлено»
+    // и «прочитано» — тоже отправленные сообщения, хотя статус у них другой.
+    if (draft.deliveryStatus !== "draft" && draft.deliveryStatus !== "failed") {
       return NextResponse.json(
         { error: "Это сообщение уже отправлено пациенту." },
         { status: 409 }

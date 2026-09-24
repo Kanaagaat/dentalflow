@@ -612,7 +612,8 @@ function MessageRow({
             >
               {MESSAGE_DELIVERY_LABEL[message.delivery.status]}
             </StatusBadge>
-            {manualReplyEnabled && message.delivery.status !== "sent" ? (
+            {manualReplyEnabled &&
+            (message.delivery.status === "draft" || message.delivery.status === "failed") ? (
               <Button
                 icon={<Send size={16} aria-hidden="true" />}
                 aria-label="Отправить это сообщение пациенту"
