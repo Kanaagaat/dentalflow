@@ -18,6 +18,7 @@ import { matchServiceByText } from "@/lib/agent/service-match";
 import { normalizePatientMessage } from "@/lib/agent/message-normalizer";
 import { listAvailableSlots, listSlotsNearTime, nearMinuteOf } from "@/lib/booking/slots";
 import { dentalRepository } from "@/lib/data/repository";
+import { scheduleAppointmentReminder } from "@/lib/reminders/queue";
 import { formatPrice } from "@/lib/agent/safe-fallback";
 import { assessHandoffNeed, HUMAN_REQUEST_REASON } from "@/lib/agent/triage";
 import {
@@ -439,6 +440,7 @@ export async function createDentalAgent(context: AgentContext) {
             staffId: available.staffId ?? null,
             source: "whatsapp",
           });
+          await scheduleAppointmentReminder(context.clinicId, appointment);
           await dentalRepository.clearBookingDraft(context.clinicId, context.conversationId);
           await setIntent(`Запись создана: ${service.name}`);
           return { ok: true, appointment };

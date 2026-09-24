@@ -8,6 +8,7 @@ import {
 } from "@/lib/booking/slots";
 import { isDialablePhone, phoneKey } from "@/lib/data/phone";
 import { serviceForStaff, staffForService, staffLabel } from "@/lib/staff/roster";
+import { scheduleAppointmentReminder } from "@/lib/reminders/queue";
 import { appointmentInputSchema } from "../_schemas";
 import { requireSession } from "@/lib/auth/guard"
 
@@ -152,6 +153,7 @@ export async function POST(request: Request) {
       source: "admin",
       notes: input.notes || null,
     });
+    await scheduleAppointmentReminder(clinicId, appointment);
 
     return NextResponse.json(
       mapCoreAppointment(appointment, await loadAppointmentLookup(clinicId)),
