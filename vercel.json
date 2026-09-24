@@ -20,6 +20,15 @@
           "maxDeliveries": 6
         }
       ]
+    },
+    "src/app/api/queues/appointment-reminders/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "appointment-reminders",
+          "maxDeliveries": 8
+        }
+      ]
     }
   }
 }

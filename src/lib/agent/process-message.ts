@@ -54,6 +54,7 @@ import {
 } from "@/lib/booking/slots";
 import { slotLabelWithStaff } from "@/lib/staff/roster";
 import { dentalRepository } from "@/lib/data/repository";
+import { scheduleAppointmentReminder } from "@/lib/reminders/queue";
 import type {
   AgentSettings,
   AgentReply,
@@ -629,6 +630,7 @@ async function createConfirmedAppointment(
       staffId: available.staffId ?? null,
       source: input.externalId ? "whatsapp" : "simulator",
     });
+    await scheduleAppointmentReminder(input.clinicId, appointment);
     await dentalRepository.clearBookingDraft(input.clinicId, input.conversationId);
     const confirmedLabel = formatSlotLabel(available.startsAt, clinic.timezone, language);
     const { tone } = await dentalRepository.getAgentSettings(input.clinicId);

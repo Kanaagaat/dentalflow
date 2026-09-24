@@ -23,7 +23,7 @@ import type { Appointment, Message } from "@/lib/domain-types";
  */
 const FRESH_BOOKING_HOURS = 12;
 
-function recentlyConfirmedInChat(item: Appointment): boolean {
+export function recentlyConfirmedInChat(item: Appointment): boolean {
   if (item.source !== "whatsapp" || item.rescheduledAt) return false;
   const bookedAt = Date.parse(item.createdAt);
   return (
@@ -246,7 +246,7 @@ export async function sendDueRemindersForAllClinics(now = new Date()) {
  * Произвольное, но постоянное число: под ним проход держит advisory-lock.
  * Меняется только вместе с пониманием, что старые инстансы больше не работают.
  */
-const SWEEP_LOCK_KEY = 725_140_311;
+export const SWEEP_LOCK_KEY = 725_140_311;
 
 export type ClinicSweepResult = Awaited<ReturnType<typeof sendDueRemindersForAllClinics>>;
 
@@ -271,16 +271,34 @@ export interface ReminderSweep {
  * конкурентных инстансов нет, и проход идёт напрямую.
  */
 export async function runReminderSweep(now = new Date()): Promise<ReminderSweep> {
-  if (!hasDatabase()) {
-    return { ran: true, clinics: await sendDueRemindersForAllClinics(now) };
-  }
+  const clinics = await underSweepLock(() => sendDueRemindersForAllClinics(now));
+  return clinics === null ? { ran: false, clinics: [] } : { ran: true, clinics };
+}
+
+/**
+ * Проход одной клиники — его запускает будильник из очереди
+ * (`lib/reminders/queue.ts`). Замок тот же, что у общего прохода: иначе
+ * будильник и тик планировщика в одну минуту отправили бы пациенту два
+ * напоминания. `ran: false` — замок занят, будильник повторит попытку.
+ */
+export async function runClinicReminderSweep(
+  clinicId: string,
+  now = new Date(),
+): Promise<{ ran: boolean; sent: Awaited<ReturnType<typeof sendDueAppointmentReminders>> }> {
+  const sent = await underSweepLock(() => sendDueAppointmentReminders(clinicId, now));
+  return sent === null ? { ran: false, sent: [] } : { ran: true, sent };
+}
+
+/** `null` — замок держит другой проход. */
+async function underSweepLock<T>(run: () => Promise<T>): Promise<T | null> {
+  if (!hasDatabase()) return run();
 
   return transaction(async (client) => {
     const lock = await client.query<{ locked: boolean }>(
       "select pg_try_advisory_xact_lock($1) as locked",
       [SWEEP_LOCK_KEY],
     );
-    if (!lock.rows[0]?.locked) return { ran: false, clinics: [] };
-    return { ran: true, clinics: await sendDueRemindersForAllClinics(now) };
+    if (!lock.rows[0]?.locked) return null;
+    return run();
   });
 }

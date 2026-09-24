@@ -8,6 +8,7 @@ import { MemoryDentalRepository, } from "@/lib/data/memory-repository";
 import { emptyClinicData } from "@/lib/data/defaults";
 import { hasDatabase, pool, query } from "@/lib/db/client";
 import { clearFailures, isThrottled, registerFailure } from "@/lib/auth/throttle";
+import { runClinicReminderSweep, SWEEP_LOCK_KEY } from "@/lib/reminders/service";
 import type { DentalRepository } from "@/lib/data/repository-contract";
 
 /**
@@ -320,6 +321,21 @@ describe("Postgres-репозиторий", { skip: hasDatabase() ? false : "DAT
       await postgres.getConversation("clinic_чужая", "wa_77000000000"),
       undefined,
     );
+  });
+
+  test("будильник не шлёт, пока замок рассылки держит другой проход", async () => {
+    assert.equal((await runClinicReminderSweep(CLINIC)).ran, true);
+
+    const holder = await pool().connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select pg_advisory_xact_lock($1)", [SWEEP_LOCK_KEY]);
+      assert.equal((await runClinicReminderSweep(CLINIC)).ran, false);
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+    assert.equal((await runClinicReminderSweep(CLINIC)).ran, true);
   });
 
   test("счётчик входов в базе: десять ошибок закрывают вход, окно истекает", async () => {

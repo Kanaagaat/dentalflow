@@ -17,6 +17,7 @@ import { formatSlotLabel, type ReplyLanguage } from "@/lib/agent/language";
 import { checkAppointmentSlot } from "@/lib/booking/slots";
 import { phoneKey } from "@/lib/data/phone";
 import { dentalRepository } from "@/lib/data/repository";
+import { scheduleAppointmentReminder } from "@/lib/reminders/queue";
 import { serviceForStaff, staffLabel } from "@/lib/staff/roster";
 import type { Appointment } from "@/lib/domain-types";
 
@@ -245,6 +246,9 @@ export async function reschedulePatientAppointment(input: {
         rescheduledAt: now.toISOString(),
       },
     );
+    // Будильник старого времени сам поймёт, что звонить рано или уже не к кому;
+    // к новому времени нужен свой.
+    await scheduleAppointmentReminder(input.clinicId, moved, now);
     return {
       ok: true,
       appointment: await toView(input.clinicId, moved, input.language ?? "ru"),

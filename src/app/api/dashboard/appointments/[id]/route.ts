@@ -4,6 +4,7 @@ import { loadAppointmentLookup, mapCoreAppointment } from "@/lib/dashboard-view"
 import { dentalRepository } from "@/lib/data/repository";
 import { clinicDateTime } from "@/lib/booking/slots";
 import { reschedulePatientAppointment } from "@/lib/booking/appointment-changes";
+import { scheduleAppointmentReminder } from "@/lib/reminders/queue";
 import { requireSession } from "@/lib/auth/guard"
 
 const patchSchema = z
@@ -83,6 +84,11 @@ export async function PATCH(
         : {}),
       ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
     });
+    // Подтверждённая из «ждёт подтверждения» или возвращённая из отменённых
+    // запись ждёт напоминания; для остальных будильник не ставится.
+    if (parsed.data.status !== undefined) {
+      await scheduleAppointmentReminder(user.clinicId, appointment);
+    }
     return NextResponse.json(mapCoreAppointment(appointment, await loadAppointmentLookup(user.clinicId)));
   } catch (error) {
     // Вернуть отменённую запись на занятое время не даёт ограничение базы —
