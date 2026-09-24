@@ -6,9 +6,6 @@ import { DemoVideo } from "./DemoVideo"
 import { WhatsAppIcon, TelegramIcon, InstagramIcon } from "./icons"
 import styles from "./Landing.module.css"
 
-/** Запись экрана для раздела «Демо» готова — тогда раздел показывается. */
-const DEMO_VIDEO_READY = false
-
 export function LandingPage() {
   return (
     <div id="top" className={styles.page}>
@@ -36,7 +33,7 @@ export function LandingPage() {
           </p>
 
           <div className={styles.ctaRow}>
-            <a href="#ai" className={styles.btnPrimary}>
+            <a href="#demo" className={styles.btnPrimary}>
               <span className={styles.playBadge}>
                 <span className={styles.playTriangleSmall} />
               </span>
@@ -162,49 +159,42 @@ export function LandingPage() {
         <CrmShowcase />
       </section>
 
-      {/*
-        Раздел с записью экрана показывается, когда запись готова. До этого на
-        месте видео стояла заглушка «скоро», и главная кнопка «Посмотреть демо»
-        вела на пустой плеер — теперь она ведёт на живую переписку с агентом.
-      */}
-      {DEMO_VIDEO_READY ? (
-        <section id="demo" className={`${styles.section} ${styles.sectionNarrow}`}>
-          <div className={styles.sectionHead} style={{ marginBottom: 34 }}>
-            <div className={styles.eyebrow}>Демо</div>
-            <h2 className={styles.h2}>Посмотрите, как CRM упрощает работу клиники</h2>
+      <section id="demo" className={`${styles.section} ${styles.sectionNarrow}`}>
+        <div className={styles.sectionHead} style={{ marginBottom: 34 }}>
+          <div className={styles.eyebrow}>Демо</div>
+          <h2 className={styles.h2}>Посмотрите, как CRM упрощает работу клиники</h2>
+        </div>
+
+        <div className={styles.demoWrap}>
+          <div
+            aria-hidden="true"
+            className={styles.pulseAccent}
+            style={{ top: -16, left: "14%" }}
+          >
+            <span className={styles.pulseDotCore} />
+            <span className={styles.pulseRing} />
+          </div>
+          <div
+            aria-hidden="true"
+            className={`${styles.pulseAccent} ${styles.pulseAccentSmall}`}
+            style={{ bottom: 24, right: -8 }}
+          >
+            <span className={`${styles.pulseDotCore} ${styles.pulseDotCoreBlue}`} />
+            <span className={`${styles.pulseRing} ${styles.pulseRingBlue}`} />
           </div>
 
-          <div className={styles.demoWrap}>
-            <div
-              aria-hidden="true"
-              className={styles.pulseAccent}
-              style={{ top: -16, left: "14%" }}
-            >
-              <span className={styles.pulseDotCore} />
-              <span className={styles.pulseRing} />
-            </div>
-            <div
-              aria-hidden="true"
-              className={`${styles.pulseAccent} ${styles.pulseAccentSmall}`}
-              style={{ bottom: 24, right: -8 }}
-            >
-              <span className={`${styles.pulseDotCore} ${styles.pulseDotCoreBlue}`} />
-              <span className={`${styles.pulseRing} ${styles.pulseRingBlue}`} />
-            </div>
-
-            <div className={`${styles.demoChip} ${styles.demoChipTop}`}>
-              <span className={styles.badgeDot} />
-              <span>+1 заявка → запись</span>
-            </div>
-            <div className={`${styles.demoChip} ${styles.demoChipBottom}`}>
-              <span className={styles.demoChipIcon}>✅</span>
-              <span>Пациент подтвердил</span>
-            </div>
-
-            <DemoVideo />
+          <div className={`${styles.demoChip} ${styles.demoChipTop}`}>
+            <span className={styles.badgeDot} />
+            <span>+1 заявка → запись</span>
           </div>
-        </section>
-      ) : null}
+          <div className={`${styles.demoChip} ${styles.demoChipBottom}`}>
+            <span className={styles.demoChipIcon}>✅</span>
+            <span>Пациент подтвердил</span>
+          </div>
+
+          <DemoVideo />
+        </div>
+      </section>
 
       <section id="ai" className={styles.aiSection}>
         <div className={styles.aiCopy}>
