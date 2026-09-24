@@ -7,6 +7,7 @@ import { PostgresDentalRepository } from "@/lib/data/postgres-repository";
 import { MemoryDentalRepository, } from "@/lib/data/memory-repository";
 import { emptyClinicData } from "@/lib/data/defaults";
 import { hasDatabase, pool, query } from "@/lib/db/client";
+import { clearFailures, isThrottled, registerFailure } from "@/lib/auth/throttle";
 import type { DentalRepository } from "@/lib/data/repository-contract";
 
 /**
@@ -24,6 +25,12 @@ import type { DentalRepository } from "@/lib/data/repository-contract";
  */
 
 const CLINIC = `clinic_test_${randomUUID()}`;
+
+// В CI пропуск означал бы, что тесты Postgres снова не выполнялись, а проверка
+// при этом зелёная.
+if (process.env.REQUIRE_DATABASE === "1" && !hasDatabase()) {
+  throw new Error("REQUIRE_DATABASE=1, но DATABASE_URL не задан");
+}
 
 describe("Postgres-репозиторий", { skip: hasDatabase() ? false : "DATABASE_URL не задан" }, () => {
   const postgres: DentalRepository = new PostgresDentalRepository();
@@ -313,5 +320,36 @@ describe("Postgres-репозиторий", { skip: hasDatabase() ? false : "DAT
       await postgres.getConversation("clinic_чужая", "wa_77000000000"),
       undefined,
     );
+  });
+
+  test("счётчик входов в базе: десять ошибок закрывают вход, окно истекает", async () => {
+    const key = `login_test_${randomUUID()}`;
+    try {
+      for (let attempt = 0; attempt < 9; attempt += 1) await registerFailure(key);
+      assert.equal(await isThrottled(key), false);
+      await registerFailure(key);
+      assert.equal(await isThrottled(key), true);
+
+      // Серия старше 15 минут не считается, а следующая ошибка начинает новую.
+      await query(
+        `update login_attempts set first_at = now() - interval '16 minutes' where key = $1`,
+        [key],
+      );
+      assert.equal(await isThrottled(key), false);
+      await registerFailure(key);
+      const [row] = await query<{ failures: number }>(
+        `select failures from login_attempts where key = $1`,
+        [key],
+      );
+      assert.equal(row.failures, 1);
+
+      await clearFailures(key);
+      assert.equal(
+        (await query(`select 1 from login_attempts where key = $1`, [key])).length,
+        0,
+      );
+    } finally {
+      await query(`delete from login_attempts where key = $1`, [key]);
+    }
   });
 });

@@ -1,0 +1,71 @@
+# Проверка каждого PR и пуша в main: типы, тесты, тесты Postgres, сборка.
+#
+# Всё в одной задаче, а не в параллельных: репозиторий приватный, каждая задача
+# округляется вверх до целой минуты, а из бесплатных 2000 минут в месяц около
+# 1460 уже занимает тик напоминаний (reminders.yml). Весь прогон — пара минут.
+#
+# Тесты Postgres идут на пустой базе в контейнере сервиса. Они применяют
+# database/schema.sql и создают/удаляют клинику, поэтому на рабочей базе их
+# запускать нельзя — только здесь или на отдельной локальной.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Новый пуш в ту же ветку отменяет недоделанную проверку предыдущего.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: dentalflow
+          POSTGRES_PASSWORD: dentalflow
+          POSTGRES_DB: dentalflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dentalflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Проверка типов
+        run: npm run typecheck
+
+      # Без DATABASE_URL: остальные тесты рассчитаны на хранилище в памяти.
+      - name: Тесты
+        run: npm test
+
+      # REQUIRE_DATABASE не даёт тесту молча пропуститься, если строка
+      # подключения сюда не дошла.
+      - name: Тесты Postgres
+        env:
+          DATABASE_URL: postgresql://dentalflow:dentalflow@localhost:5432/dentalflow_test
+          REQUIRE_DATABASE: "1"
+        run: node --import tsx --test tests/postgres-repository.test.ts
+
+      # Секретов здесь нет: сборка обязана проходить без них, как и на Vercel
+      # до того, как переменные заданы.
+      - name: Сборка
+        run: npm run build

@@ -250,6 +250,17 @@ test("черновик агента отправляется по кнопке �
   assert.equal(second.status, 409);
 });
 
+test("доставленное и прочитанное сообщение повторно не отправляется", async () => {
+  for (const status of ["delivered", "read"] as const) {
+    const message = await addAgentMessage(`Ответ со статусом ${status}`);
+    await dentalRepository.setMessageDelivery(PRIMARY_CLINIC_ID, CONVERSATION_ID, message.id, {
+      status,
+    });
+    const response = await replyRequest({ messageId: message.id });
+    assert.equal(response.status, 409, status);
+  }
+});
+
 test("пустой ответ и сообщение пациента отправить нельзя", async () => {
   assert.equal((await replyRequest({ text: "   " })).status, 400);
   assert.equal((await replyRequest({})).status, 400);
