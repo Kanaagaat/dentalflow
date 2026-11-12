@@ -6,6 +6,7 @@ import {
   type PatientAttachment,
 } from "@/lib/agent/attachments";
 import { createDentalAgent } from "@/lib/agent/dental-agent";
+import { isReturnToAgentNotice } from "@/lib/agent/handover";
 import {
   assessDentalMessageScope,
   type DentalMessageScope,
@@ -185,6 +186,40 @@ export function isCourtesyOnly(message: string, previousAgentText: string | null
   if (!tokens.every((token) => COURTESY_WORDS.has(token))) return false;
   if (!tokens.some((token) => THANKS_WORDS.has(token))) return false;
   return !(askedQuestion && tokens.some((token) => CONSENT_WORDS.has(token)));
+}
+
+const NO_MORE_QUESTIONS_WORDS = new Set([
+  "нет", "неа", "нету", "вопросов", "вопроса", "больше", "все", "пока", "ничего",
+  "жоқ", "жок", "сұрақ", "сурак", "сұрағым", "сурагым",
+  "no", "nope", "none", "more", "questions", "that", "s", "all",
+]);
+const DECLINE_WORDS = new Set(["нет", "неа", "нету", "жоқ", "жок", "no", "nope", "none"]);
+
+/**
+ * «Нет, спасибо» в ответ на сообщение о возврате диалога ассистенту.
+ *
+ * Возвращая диалог, администратор пишет «Если у вас больше нет вопросов,
+ * передаю диалог ассистенту». Самый частый ответ — «нет, спасибо», и агент
+ * отвечал бы на него ещё одним платным «Обращайтесь!». Узнаётся только
+ * короткий отказ сразу после этого сообщения: новый вопрос агент видит как
+ * обычно.
+ */
+export function isNoMoreQuestionsAfterHandover(
+  message: string,
+  previousText: string | null,
+): boolean {
+  if (!previousText || !isReturnToAgentNotice(previousText)) return false;
+  const tokens = message
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .replace(/[^\p{L}\s]/gu, " ")
+    .split(/\s+/u)
+    .filter(Boolean);
+  if (tokens.length === 0 || tokens.length > 6) return false;
+  if (!tokens.every((token) => COURTESY_WORDS.has(token) || NO_MORE_QUESTIONS_WORDS.has(token))) {
+    return false;
+  }
+  return tokens.some((token) => DECLINE_WORDS.has(token) || THANKS_WORDS.has(token));
 }
 
 /**
@@ -1403,6 +1438,15 @@ export async function processPatientMessage(input: ProcessMessageInput): Promise
         handoff: false,
         silent: true,
         silentReason: "Агент молчит: на благодарность ответ не нужен — это экономит платное сообщение.",
+      };
+    } else if (isNoMoreQuestionsAfterHandover(input.message, previousAgentText)) {
+      reply = {
+        text: "",
+        mode: "safe_fallback",
+        intent: conversation.intent,
+        handoff: false,
+        silent: true,
+        silentReason: "Агент молчит: после возврата диалога пациент ответил, что вопросов больше нет.",
       };
     } else {
       const scope = assessDentalMessageScope(input.message);
