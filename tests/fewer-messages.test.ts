@@ -147,15 +147,27 @@ test("«на 17:33» сразу получает ближайшие окна в�
   const reply = await send("а на 17:33?");
   assert.match(reply.text, /Ближайшее время/);
   assert.doesNotMatch(reply.text, /другой день/);
-  // Не «все окна после полудня»: готовые записи демо-клиники стоят «на завтра»
-  // по часам процесса, и в CI (UTC) после 19:00 они занимают дневные окна того
-  // же дня — пятым ближайшим к 17:33 тогда честно оказывается 11:00. Ловим
-  // именно прежнюю ошибку: самое раннее окно дня вместо ближайших.
-  const earliest = Math.min(...(offer.slots ?? []).map((slot) => localMinutes(slot.startsAt)));
-  assert.ok(reply.slots?.length);
-  assert.ok(reply.slots.every((slot) => localMinutes(slot.startsAt) > earliest), "не самое раннее окно дня");
+  // Ловим прежнюю ошибку: самые ранние окна дня вместо ближайших к 17:33.
+  // Сравнивать с самым ранним окном первого предложения нельзя: к полудню на
+  // сегодня остаётся пять окон, и все пять — честно ближайшие, включая самое
+  // раннее. Поэтому проверка другая: среди свободных окон того же дня нет
+  // непредложенного, которое ближе к 17:33, чем самое дальнее из предложенных.
   const target = 17 * 60 + 33;
   const offeredDistance = (slot: AvailableSlot) => Math.abs(localMinutes(slot.startsAt) - target);
+  assert.ok(reply.slots?.length);
+  const day = dateKey(new Date(reply.slots[0].startsAt));
+  const offeredThatDay = reply.slots.filter((slot) => dateKey(new Date(slot.startsAt)) === day);
+  const farthestOffered = Math.max(...offeredThatDay.map(offeredDistance));
+  const sameDay = await listAvailableSlots(PRIMARY_CLINIC_ID, 30, 500, day, {
+    serviceId: "service_consultation",
+    dateOnly: true,
+  });
+  const skippedCloser = sameDay.filter(
+    (slot) =>
+      !offeredThatDay.some((offered) => offered.startsAt === slot.startsAt) &&
+      offeredDistance(slot) < farthestOffered,
+  );
+  assert.deepEqual(skippedCloser, [], "не самое раннее окно дня, а ближайшие к 17:33");
   assert.ok(
     Math.min(...reply.slots.map(offeredDistance)) <= Math.min(...(offer.slots ?? []).map(offeredDistance)),
     "ближайшее к 17:33 окно не дальше, чем в первом предложении",
