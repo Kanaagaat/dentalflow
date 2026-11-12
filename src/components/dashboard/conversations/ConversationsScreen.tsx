@@ -500,7 +500,7 @@ function ConversationThread({
             className={styles.handoffAction}
             onClick={onRelease}
             isBusy={isActing}
-            title="Агент снова начнёт отвечать автоматически."
+            title="Агент снова начнёт отвечать автоматически. В режиме автоответов пациент получит сообщение: если вопросов больше нет, диалог переходит ассистенту."
           >
             {isActing ? "Возвращаем…" : "Вернуть агенту"}
           </Button>
@@ -510,7 +510,7 @@ function ConversationThread({
             onClick={onTake}
             isBusy={isActing}
             aria-label="Взять диалог"
-            title="Автоответы остановятся, вы отвечаете в WhatsApp сами."
+            title="Автоответы остановятся, вы отвечаете в WhatsApp сами. В режиме автоответов пациент получит сообщение, что подключился администратор."
           >
             {isActing ? "Берем…" : "Взять"}
           </Button>
