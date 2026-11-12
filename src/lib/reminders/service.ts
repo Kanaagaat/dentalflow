@@ -13,6 +13,7 @@ import {
   type WhatsAppChannel,
 } from "@/lib/whatsapp/channels";
 import { registerOutboundWhatsApp } from "@/lib/usage/repository";
+import { isServiceWindowOpen } from "@/lib/whatsapp/service-window";
 import type { Appointment, Message } from "@/lib/domain-types";
 
 /**
@@ -47,9 +48,6 @@ export async function findDueAppointmentReminders(clinicId: string, now = new Da
     );
 }
 
-
-/** Окно обслуживания WhatsApp: 24 часа с последнего сообщения пациента. */
-const SERVICE_WINDOW_MS = 24 * 60 * 60_000;
 
 /** Текст напоминания. Совпадает с телом шаблона appointment_reminder_ru. */
 function reminderText(patientName: string, clinicName: string, dateTime: string): string {
@@ -113,15 +111,7 @@ async function serviceWindowOpen(
   const conversationId = conversationIdFor(phone);
   if (!conversationId) return false;
   const conversation = await dentalRepository.getConversation(clinicId, conversationId);
-  if (!conversation) return false;
-
-  let lastInbound = 0;
-  for (const message of conversation.messages) {
-    if (message.role !== "patient") continue;
-    const at = new Date(message.createdAt).getTime();
-    if (at > lastInbound) lastInbound = at;
-  }
-  return lastInbound > 0 && now.getTime() - lastInbound < SERVICE_WINDOW_MS;
+  return conversation ? isServiceWindowOpen(conversation, now) : false;
 }
 
 /**
