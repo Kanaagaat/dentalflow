@@ -8,11 +8,14 @@ import type {
   AvailabilityRule,
   ExceptionType,
   Schedule,
+  StaffAbsenceView,
+  StaffMember,
   VacationPeriod,
   Weekday,
 } from "@/lib/types"
 import { WeekScheduleEditor } from "./WeekScheduleEditor"
 import { VacationsPanel } from "./VacationsPanel"
+import { StaffAbsencesPanel } from "./StaffAbsencesPanel"
 import { Panel } from "../ui/Panel"
 import { Button, IconButton } from "../ui/Button"
 import { Field, Select, TextInput } from "../ui/Field"
@@ -37,6 +40,8 @@ export function ScheduleSettingsScreen() {
   const { data, error, isLoading, reload } =
     useAsyncData<Schedule>("/api/dashboard/schedule")
   const vacations = useAsyncData<VacationPeriod[]>("/api/dashboard/vacations")
+  const absences = useAsyncData<StaffAbsenceView[]>("/api/dashboard/absences")
+  const staff = useAsyncData<StaffMember[]>("/api/dashboard/staff")
 
   const [rules, setRules] = useState<AvailabilityRule[] | null>(null)
   const [exceptions, setExceptions] = useState<AvailabilityException[]>([])
@@ -120,6 +125,8 @@ export function ScheduleSettingsScreen() {
           </Panel>
 
           <VacationsPanel vacations={vacations} />
+
+          <StaffAbsencesPanel absences={absences} staff={staff.data ?? []} />
 
           <ExceptionsPanel
             exceptions={exceptions}

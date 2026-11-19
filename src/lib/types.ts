@@ -67,6 +67,17 @@ export interface AvailabilityException {
 
 export type AvailabilityExceptionInput = Omit<AvailabilityException, "id">
 
+/** Отсутствие врача и записи, которые оно оставило без врача. */
+export interface StaffAbsenceView {
+  id: string
+  staffId: string
+  staffName: string
+  startDate: string
+  endDate: string
+  reason: string
+  affected: Appointment[]
+}
+
 export interface Schedule {
   rules: AvailabilityRule[]
   exceptions: AvailabilityException[]
@@ -139,7 +150,7 @@ export interface Appointment {
   source: AppointmentSource
   /** Внутренняя заметка администратора о записи. */
   notes?: string | null
-  reminderStatus?: "pending" | "sent" | "disabled"
+  reminderStatus?: "pending" | "sent" | "disabled" | "paused"
   /** Запись уже переносили; показывается отдельно от текущего статуса. */
   rescheduledAt?: string | null
 }

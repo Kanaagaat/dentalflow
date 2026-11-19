@@ -33,6 +33,7 @@ import { z } from "zod";
 import { dentalRepository } from "@/lib/data/repository";
 import { listActiveChannels } from "@/lib/whatsapp/channels";
 import { recentlyConfirmedInChat, runClinicReminderSweep } from "@/lib/reminders/service";
+import { loadReminderHolds, reminderOnHold } from "@/lib/booking/absences";
 import type { Appointment } from "@/lib/domain-types";
 
 export const REMINDER_TOPIC = "appointment-reminders";
@@ -117,8 +118,13 @@ async function enqueueWakeup(
   appointment: Appointment,
   leadHours: number,
   now: Date,
+  holds?: Awaited<ReturnType<typeof loadReminderHolds>>,
 ): Promise<boolean> {
   if (!awaitsReminder(appointment, now)) return false;
+  // Врач отсутствует: будильник на старое время не ставим. Решение
+  // администратора (перенос, отмена, снятие отсутствия) поставит новый.
+  const { absences, timeZone } = holds ?? (await loadReminderHolds(clinicId));
+  if (reminderOnHold(appointment, absences, timeZone)) return false;
   const dueAt = reminderDueAt(appointment.startsAt, leadHours);
   const delayMs = Math.max(0, dueAt - now.getTime());
   if (delayMs > REMINDER_HORIZON_MS) return false;
@@ -184,8 +190,9 @@ export async function scheduleUpcomingReminders(
   if (leadHours === null) return 0;
 
   let scheduled = 0;
+  const holds = await loadReminderHolds(clinicId);
   for (const appointment of await dentalRepository.listAppointments(clinicId)) {
-    if (await enqueueWakeup(clinicId, appointment, leadHours, now)) scheduled += 1;
+    if (await enqueueWakeup(clinicId, appointment, leadHours, now, holds)) scheduled += 1;
   }
   return scheduled;
 }
@@ -243,10 +250,12 @@ export async function processReminderWakeup(
     (item) => item.id === appointmentId,
   );
   if (!appointment || !awaitsReminder(appointment, now)) return;
+  const holds = await loadReminderHolds(clinicId);
+  if (reminderOnHold(appointment, holds.absences, holds.timeZone)) return;
 
   // Запись перенесли позже или упреждение уменьшили — звонить рано.
   if (now.getTime() < reminderDueAt(appointment.startsAt, leadHours)) {
-    await enqueueWakeup(clinicId, appointment, leadHours, now);
+    await enqueueWakeup(clinicId, appointment, leadHours, now, holds);
     return;
   }
 

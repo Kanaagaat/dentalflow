@@ -9,7 +9,7 @@ import {
 } from "@/lib/staff/roster";
 import type { AvailableSlot, StaffMember } from "@/lib/domain-types";
 
-function dateKey(date: Date, timeZone: string): string {
+export function dateKey(date: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -166,11 +166,22 @@ export async function listAvailableSlots(
     const key = dateKey(day, clinic.timezone);
     const weekday = new Date(`${key}T12:00:00Z`).getUTCDay();
     const dayExceptions = exceptions.filter(
-      (item) => item.startDate <= key && item.endDate >= key,
+      (item) => item.type !== "staff_absence" && item.startDate <= key && item.endDate >= key,
     );
     if (dayExceptions.some((item) => item.type === "vacation" || item.type === "day_off")) {
       continue;
     }
+    const absentToday = new Set(
+      exceptions
+        .filter(
+          (item) =>
+            item.type === "staff_absence" &&
+            item.staffId &&
+            item.startDate <= key &&
+            item.endDate >= key,
+        )
+        .map((item) => item.staffId),
+    );
 
     // Слоты дня собираются по всем врачам и только потом сортируются: иначе
     // пациент получил бы пять вариантов первого врача вместо ближайших пяти
@@ -178,6 +189,8 @@ export async function listAvailableSlots(
     const dayCandidates: AvailableSlot[] = [];
 
     for (const provider of providers) {
+      // Врач отсутствует — его слоты закрыты, остальные принимают как обычно.
+      if (provider && absentToday.has(provider.id)) continue;
       const duration = durationFor(provider);
       const rule = staffDayRule(provider, rules, weekday);
       const periods: Array<{ start: number; end: number; respectsBreak: boolean }> = [];
@@ -385,6 +398,7 @@ export type SlotConflict =
   | { kind: "break"; start: string; end: string }
   | { kind: "blocked"; start: string; end: string; reason: string | null }
   | { kind: "closed"; reason: string | null }
+  | { kind: "absent"; staffName: string; reason: string | null }
   | {
       kind: "off_hours";
       staffName: string | null;
@@ -450,7 +464,7 @@ export async function checkAppointmentSlot(
 
   const weekday = new Date(`${key}T12:00:00Z`).getUTCDay();
   const dayExceptions = exceptions.filter(
-    (item) => item.startDate <= key && item.endDate >= key,
+    (item) => item.type !== "staff_absence" && item.startDate <= key && item.endDate >= key,
   );
   const closed = dayExceptions.find(
     (item) => item.type === "vacation" || item.type === "day_off",
@@ -462,6 +476,27 @@ export async function checkAppointmentSlot(
         ? `В этот день клиника не принимает: ${closed.reason}.`
         : "В этот день клиника не принимает.",
       conflict: { kind: "closed", reason: closed.reason || null },
+    };
+  }
+
+  const absence = provider
+    ? exceptions.find(
+        (item) =>
+          item.type === "staff_absence" &&
+          item.staffId === provider.id &&
+          item.startDate <= key &&
+          item.endDate >= key,
+      )
+    : undefined;
+  if (absence && provider) {
+    return {
+      ok: false,
+      reason: `${staffLabel(provider)} в этот день отсутствует.`,
+      conflict: {
+        kind: "absent",
+        staffName: staffLabel(provider),
+        reason: absence.reason || null,
+      },
     };
   }
 

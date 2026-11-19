@@ -123,6 +123,7 @@ interface ExceptionRow {
   id: string;
   clinic_id: string;
   type: AvailabilityException["type"];
+  staff_id: string | null;
   start_date: string;
   end_date: string;
   start_time: string | null;
@@ -275,6 +276,7 @@ function toException(row: ExceptionRow): AvailabilityException {
     id: row.id,
     clinicId: row.clinic_id,
     type: row.type,
+    staffId: row.staff_id,
     startDate: row.start_date,
     endDate: row.end_date,
     startTime: hhmm(row.start_time),
@@ -358,7 +360,7 @@ const AVAILABILITY_COLUMNS = `id, clinic_id, day_of_week, enabled,
   start_time::text as start_time, end_time::text as end_time,
   break_start::text as break_start, break_end::text as break_end, slot_minutes`;
 
-const EXCEPTION_COLUMNS = `id, clinic_id, type,
+const EXCEPTION_COLUMNS = `id, clinic_id, type, staff_id,
   start_date::text as start_date, end_date::text as end_date,
   start_time::text as start_time, end_time::text as end_time, reason`;
 
@@ -793,11 +795,12 @@ export class PostgresDentalRepository implements DentalRepository {
     exception: AvailabilityException,
   ): Promise<AvailabilityException> {
     const row = await queryOne<ExceptionRow>(
-      `insert into availability_exceptions (id, clinic_id, type, start_date, end_date,
+      `insert into availability_exceptions (id, clinic_id, type, staff_id, start_date, end_date,
                                             start_time, end_time, reason)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)
+       values ($1, $2, $3, $9, $4, $5, $6, $7, $8)
        on conflict (id) do update set
          type = excluded.type,
+         staff_id = excluded.staff_id,
          start_date = excluded.start_date,
          end_date = excluded.end_date,
          start_time = excluded.start_time,
@@ -814,6 +817,7 @@ export class PostgresDentalRepository implements DentalRepository {
         exception.startTime ?? null,
         exception.endTime ?? null,
         exception.reason ?? "",
+        exception.staffId ?? null,
       ],
     );
     if (!row) throw new Error("Исключение принадлежит другой клинике");

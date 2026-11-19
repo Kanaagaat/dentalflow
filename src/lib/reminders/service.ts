@@ -1,5 +1,6 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { phoneKey } from "@/lib/data/phone";
+import { loadReminderHolds, reminderOnHold } from "@/lib/booking/absences";
 import { hasDatabase, transaction } from "@/lib/db/client";
 import {
   sendWhatsAppTemplate,
@@ -37,12 +38,16 @@ export async function findDueAppointmentReminders(clinicId: string, now = new Da
   const settings = await dentalRepository.getAgentSettings(clinicId);
   if (!settings.remindersEnabled) return [];
   const latestStart = now.getTime() + settings.reminderLeadHours * 60 * 60_000;
+  // Врач отсутствует — напоминание на старое время не уходит, пока
+  // администратор не перенёс, не отменил запись или не снял отсутствие.
+  const holds = await loadReminderHolds(clinicId);
   return (await dentalRepository.listAppointments(clinicId))
     .filter(
       (item) =>
         item.status === "confirmed" &&
         !item.reminderSentAt &&
         !recentlyConfirmedInChat(item) &&
+        !reminderOnHold(item, holds.absences, holds.timeZone) &&
         new Date(item.startsAt).getTime() > now.getTime() &&
         new Date(item.startsAt).getTime() <= latestStart,
     );

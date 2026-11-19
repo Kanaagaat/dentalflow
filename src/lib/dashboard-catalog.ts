@@ -195,7 +195,8 @@ export async function getDashboardSchedule(clinicId: string): Promise<Schedule> 
     // Отпуска живут на отдельном экране и в отдельном endpoint'е — в расписании
     // они не показываются, чтобы не дублировать одну запись в двух местах.
     exceptions: exceptions
-      .filter((item) => item.type !== "vacation")
+      // Отсутствие врача живёт на своей панели и дня клиники не меняет.
+      .filter((item) => item.type !== "vacation" && item.type !== "staff_absence")
       .map(toDashboardException),
   };
 }
