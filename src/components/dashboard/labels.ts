@@ -107,18 +107,20 @@ export const PATIENT_SOURCE_TONE: Record<PatientSource, Tone> = {
   simulator: "neutral",
 }
 
-export type ReminderStatus = "pending" | "sent" | "disabled"
+export type ReminderStatus = "pending" | "sent" | "disabled" | "paused"
 
 export const REMINDER_STATUS_LABEL: Record<ReminderStatus, string> = {
   pending: "Запланировано",
   sent: "Отправлено",
   disabled: "Отключено",
+  paused: "Приостановлено: врач отсутствует",
 }
 
 export const REMINDER_STATUS_TONE: Record<ReminderStatus, Tone> = {
   pending: "accent",
   sent: "success",
   disabled: "neutral",
+  paused: "warning",
 }
 
 export const EXCEPTION_TYPE_LABEL: Record<ExceptionType, string> = {

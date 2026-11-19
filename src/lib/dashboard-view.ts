@@ -1,5 +1,6 @@
 import { dentalRepository } from "@/lib/data/repository";
 import { staffLabel } from "@/lib/staff/roster";
+import { loadReminderHolds, reminderOnHold, type StaffAbsence } from "@/lib/booking/absences";
 import { formatPhone, isDialablePhone, phoneHref, phoneKey } from "@/lib/data/phone";
 import type {
   Appointment as DashboardAppointment,
@@ -138,17 +139,27 @@ export interface AppointmentLookup {
   services: DentalService[];
   staff: StaffMember[];
   remindersEnabled: boolean;
+  /** Отсутствия врачей: записи на их дни остаются без напоминания. */
+  absences?: StaffAbsence[];
+  timeZone?: string;
 }
 
 export async function loadAppointmentLookup(
   clinicId: string,
 ): Promise<AppointmentLookup> {
-  const [services, staff, settings] = await Promise.all([
+  const [services, staff, settings, holds] = await Promise.all([
     dentalRepository.listServices(clinicId),
     dentalRepository.listStaff(clinicId),
     dentalRepository.getAgentSettings(clinicId),
+    loadReminderHolds(clinicId),
   ]);
-  return { services, staff, remindersEnabled: settings.remindersEnabled };
+  return {
+    services,
+    staff,
+    remindersEnabled: settings.remindersEnabled,
+    absences: holds.absences,
+    timeZone: holds.timeZone,
+  };
 }
 
 /**
@@ -196,7 +207,11 @@ export function mapCoreAppointment(
       ? "disabled"
       : appointment.reminderSentAt
         ? "sent"
-        : "pending",
+        : lookup.absences &&
+            lookup.timeZone &&
+            reminderOnHold(appointment, lookup.absences, lookup.timeZone)
+          ? "paused"
+          : "pending",
   };
 }
 

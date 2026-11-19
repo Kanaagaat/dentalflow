@@ -166,6 +166,25 @@ create table if not exists availability_exceptions (
 );
 create index if not exists availability_exceptions_clinic_idx on availability_exceptions (clinic_id, start_date);
 
+-- Отсутствие одного врача: тип staff_absence со ссылкой на сотрудника. Старые
+-- типы остаются клиническими, поэтому у них staff_id пуст.
+alter table availability_exceptions add column if not exists staff_id text;
+do $$
+begin
+  alter table availability_exceptions drop constraint if exists availability_exceptions_type_check;
+  alter table availability_exceptions drop constraint if exists availability_exceptions_check1;
+  alter table availability_exceptions drop constraint if exists availability_exceptions_kind_check;
+  alter table availability_exceptions add constraint availability_exceptions_type_check
+    check (type in ('vacation', 'day_off', 'time_block', 'extra_hours', 'staff_absence'));
+  alter table availability_exceptions add constraint availability_exceptions_kind_check
+    check (
+      (type in ('time_block', 'extra_hours') and start_time is not null and end_time is not null and start_time < end_time)
+      or (type in ('vacation', 'day_off', 'staff_absence') and start_time is null and end_time is null)
+    );
+exception
+  when duplicate_object then null;
+end $$;
+
 create table if not exists appointments (
   id               text primary key,
   clinic_id        text not null references clinics(id) on delete cascade,

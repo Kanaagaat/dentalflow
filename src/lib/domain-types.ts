@@ -115,7 +115,13 @@ export interface AvailabilityRule {
 export interface AvailabilityException {
   id: string;
   clinicId: string;
-  type: "vacation" | "day_off" | "time_block" | "extra_hours";
+  /**
+   * `staff_absence` — отсутствие одного врача: закрывает слоты только его,
+   * остальные врачи принимают как обычно. Остальные типы относятся ко всей клинике.
+   */
+  type: "vacation" | "day_off" | "time_block" | "extra_hours" | "staff_absence";
+  /** Только для `staff_absence`: чьё отсутствие. Для остальных типов null. */
+  staffId?: string | null;
   startDate: string;
   endDate: string;
   startTime?: string | null;
