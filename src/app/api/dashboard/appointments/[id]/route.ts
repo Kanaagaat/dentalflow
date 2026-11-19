@@ -6,6 +6,7 @@ import { clinicDateTime } from "@/lib/booking/slots";
 import { reschedulePatientAppointment } from "@/lib/booking/appointment-changes";
 import { scheduleAppointmentReminder } from "@/lib/reminders/queue";
 import { requireSession } from "@/lib/auth/guard"
+import { notifyAppointmentCancelled } from "@/lib/whatsapp/cancellation-notice"
 
 const patchSchema = z
   .object({
@@ -78,6 +79,12 @@ export async function PATCH(
       );
     }
 
+    // Статус запоминается строкой: хранилище в памяти меняет объект записи на месте.
+    const statusBefore =
+      parsed.data.status === "cancelled"
+        ? (await dentalRepository.listAppointments(user.clinicId)).find((item) => item.id === id)
+            ?.status
+        : undefined;
     const appointment = await dentalRepository.updateAppointment(user.clinicId, id, {
       ...(parsed.data.notes !== undefined
         ? { notes: parsed.data.notes === "" ? null : parsed.data.notes }
@@ -89,7 +96,18 @@ export async function PATCH(
     if (parsed.data.status !== undefined) {
       await scheduleAppointmentReminder(user.clinicId, appointment);
     }
-    return NextResponse.json(mapCoreAppointment(appointment, await loadAppointmentLookup(user.clinicId)));
+    // Пациенту уходит сообщение только при переходе в «отменена» — повторное
+    // нажатие и правка заметки ему не пишут.
+    const notice =
+      statusBefore && statusBefore !== "cancelled" && appointment.status === "cancelled"
+        ? await notifyAppointmentCancelled(user.clinicId, appointment)
+        : null;
+    return NextResponse.json({
+      ...mapCoreAppointment(appointment, await loadAppointmentLookup(user.clinicId)),
+      ...(notice
+        ? { patientNotice: notice.status === "recorded" ? "sent" : notice.reason }
+        : {}),
+    });
   } catch (error) {
     // Вернуть отменённую запись на занятое время не даёт ограничение базы —
     // это конфликт, а не «запись не найдена».

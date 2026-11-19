@@ -1155,6 +1155,7 @@ function AppointmentDetails({
   const [isSaving, setIsSaving] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null)
 
   const service = services.find((item) => item.id === appointment.serviceId)
   const provider = staff.find((item) => item.id === appointment.staffId)
@@ -1222,6 +1223,7 @@ function AppointmentDetails({
       )
       onSaved(updated)
       setConfirmCancel(false)
+      setCancelNotice(cancelNoticeText(updated.patientNotice))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось отменить запись.")
     } finally {
@@ -1404,6 +1406,7 @@ function AppointmentDetails({
           ) : null}
 
           {error ? <FormMessage tone="danger">{error}</FormMessage> : null}
+          {cancelNotice ? <FormMessage tone="success">{cancelNotice}</FormMessage> : null}
 
           {confirmCancel ? (
             <div className={styles.cancelConfirm} role="alert">
@@ -1499,4 +1502,22 @@ function BoardState({
       </Button>
     </div>
   )
+}
+
+/** Что сказать администратору после отмены: ушло ли пациенту предложение перенести. */
+function cancelNoticeText(notice: string | undefined): string | null {
+  switch (notice) {
+    case undefined:
+      return null
+    case "sent":
+      return "Запись отменена. Пациенту отправлено сообщение с предложением перенести."
+    case "service_window_closed":
+      return "Запись отменена. Сообщение не отправлено: пациент давно не писал, WhatsApp не принимает свободный текст. Свяжитесь с ним по телефону."
+    case "agent_not_automatic":
+      return "Запись отменена. Автоматические сообщения выключены — напишите пациенту сами."
+    case "appointment_passed":
+      return null
+    default:
+      return "Запись отменена. Сообщение пациенту не отправлено — свяжитесь с ним сами."
+  }
 }

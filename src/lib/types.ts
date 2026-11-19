@@ -151,6 +151,11 @@ export interface Appointment {
   /** Внутренняя заметка администратора о записи. */
   notes?: string | null
   reminderStatus?: "pending" | "sent" | "disabled" | "paused"
+  /**
+   * Только в ответе на отмену: ушло ли пациенту сообщение «запись отменена,
+   * хотите перенести». `sent` — ушло, иначе причина, по которой не отправлено.
+   */
+  patientNotice?: string
   /** Запись уже переносили; показывается отдельно от текущего статуса. */
   rescheduledAt?: string | null
 }
