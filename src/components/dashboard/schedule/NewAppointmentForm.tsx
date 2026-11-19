@@ -73,6 +73,11 @@ function explainConflict(
         lead: "В этот день клиника не принимает.",
         detail: conflict.reason ?? "Выберите другой день.",
       }
+    case "absent":
+      return {
+        lead: `${conflict.staffName} в этот день отсутствует.`,
+        detail: conflict.reason ?? "Выберите другой день или другого врача.",
+      }
     case "off_hours": {
       const who = conflict.staffName ?? "Клиника"
       const hours =
