@@ -6,7 +6,7 @@ import { Menu, X } from "lucide-react"
 import styles from "./Landing.module.css"
 
 const LINKS = [
-  { href: "#crm", label: "Как работает" },
+  { href: "#crm", label: "Что видит владелец" },
   { href: "#ai", label: "AI-агент" },
   { href: "#benefits", label: "Преимущества" },
 ]

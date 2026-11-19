@@ -1,6 +1,6 @@
 import { Mail, Phone } from "lucide-react"
 import { Navbar } from "./Navbar"
-import { CrmShowcase } from "./CrmShowcase"
+import { OwnerShowcase } from "./OwnerShowcase"
 import { AiChatDemo } from "./AiChatDemo"
 import { DemoVideo } from "./DemoVideo"
 import { WhatsAppIcon, TelegramIcon, InstagramIcon } from "./icons"
@@ -148,15 +148,15 @@ export function LandingPage() {
 
       <section id="crm" className={styles.section}>
         <div className={styles.sectionHead}>
-          <div className={styles.eyebrow}>Как работает CRM</div>
-          <h2 className={styles.h2}>Вся клиника — в одном спокойном интерфейсе</h2>
+          <div className={styles.eyebrow}>Контроль</div>
+          <h2 className={styles.h2}>Что видит владелец клиники</h2>
           <p className={styles.sectionLead}>
-            От первой заявки в WhatsApp до статуса лечения. Выберите этап — посмотрите, что
-            видит администратор.
+            Кто придёт сегодня, кому пора ответить, что сделал агент и сколько это стоило.
+            Выберите экран — вот как он выглядит в DentalFlow.
           </p>
         </div>
 
-        <CrmShowcase />
+        <OwnerShowcase />
       </section>
 
       <section id="demo" className={`${styles.section} ${styles.sectionNarrow}`}>

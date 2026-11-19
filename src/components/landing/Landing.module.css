@@ -1834,3 +1834,158 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── «Что видит владелец клиники» ───────────────────────────────────── */
+.ownGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.ownCard {
+  background: #f6faf9;
+  border: 1px solid var(--l-line-soft);
+  border-radius: 16px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ownCardTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--l-ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ownCount {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--l-teal);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.ownList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ownRow {
+  background: #fff;
+  border: 1px solid var(--l-line-soft);
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ownRowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ownTime {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--l-teal);
+  min-width: 44px;
+}
+
+.ownUrgent {
+  color: #9a3412;
+  background: #ffedd5;
+  text-align: center;
+}
+
+.ownHint,
+.ownNote {
+  margin: 0;
+  font-size: 13px;
+  color: var(--l-subtle);
+}
+
+.ownNote {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.ownAlert {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.ownAlert span {
+  font-size: 13px;
+}
+
+.ownMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.ownMetric {
+  background: #f6faf9;
+  border: 1px solid var(--l-line-soft);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ownMetricValue {
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--l-ink);
+}
+
+.ownBars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 10px;
+  height: 150px;
+  align-items: end;
+}
+
+.ownBarCol {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ownBar {
+  width: min(36px, 100%);
+  border-radius: 8px 8px 3px 3px;
+  background: var(--l-grad);
+  min-height: 4px;
+}
+
+@media (max-width: 560px) {
+  .ownRow {
+    flex-wrap: wrap;
+  }
+}
