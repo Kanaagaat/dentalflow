@@ -9,11 +9,13 @@
 
 | Student ID | GitHub username | My contribution |
 | --- | --- | --- |
-| 24B032003 | [Kanaagaat](https://github.com/Kanaagaat) | Application architecture, clinic access and booking workflow. [Booking regression fix](https://github.com/Kanaagaat/dentalflow/commit/ecdd123c3504c2a622970cc4cb599b7f98b29216) and [patient directory](https://github.com/Kanaagaat/dentalflow/commit/3b293cfca2aa96b641aad47644b7872f439bc56c). |
-| 24B031983 | Pending confirmation | Earlier design review assignment: primary keys, data types and validation. GitHub evidence pending. |
-| 24B032109 | Pending confirmation | Earlier design review assignment: foreign keys, cardinalities and referential integrity. GitHub evidence pending. |
-| 24B032179 | Pending confirmation | Earlier design review assignment: SQL, access control and booking transactions. GitHub evidence pending. |
-| 24B032119 | Pending confirmation | Earlier design review assignment: ER diagram and database normalization. GitHub evidence pending. |
+| 24B032003 | [Kanaagaat](https://github.com/Kanaagaat) | Started DentalFlow as a personal project and later brought it into BIS. Architecture and booking workflow. |
+| 24B031983 | [Alihansagat](https://github.com/Alihansagat) | BIS design assignment: primary keys, data types and validation. |
+| 24B032109 | [mlrwq](https://github.com/mlrwq) | BIS design assignment: foreign keys, cardinalities and referential integrity. |
+| 24B032179 | [nuralimstep](https://github.com/nuralimstep) | BIS design assignment: SQL, access control and booking transactions. |
+| 24B032119 | [Aiazhkkaa](https://github.com/Aiazhkkaa) | BIS design assignment: ER diagram and database normalization. |
+
+DentalFlow began as a personal project. The [first repository commit](https://github.com/Kanaagaat/dentalflow/commit/158956f329077883a6c412a2923bd2bdc9447839) is dated 7 September 2026. The team later adopted it for BIS. During team development, members committed and pushed through `Kanaagaat`. GitHub therefore records those changes under that account. The table records the course design assignments. Individual code evidence must be confirmed with each member.
 
 DentalFlow is an AI-assisted WhatsApp receptionist for dental clinics. Patients can check the catalogue and book through a conversation. Clinic staff use a web dashboard to manage appointments, patients and conversations. The public deployment hosts a landing page and an authenticated staff application.
 
