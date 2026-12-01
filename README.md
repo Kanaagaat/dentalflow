@@ -1,5 +1,56 @@
 # DentalFlow
 
+| BIS submission | Details |
+| --- | --- |
+| Lecture day and time | Pending confirmation |
+| Group number and name | Pending confirmation |
+| Team number | Pending confirmation |
+| Project name | DentalFlow |
+
+| Student ID | GitHub username | My contribution |
+| --- | --- | --- |
+| 24B032003 | [Kanaagaat](https://github.com/Kanaagaat) | Application architecture, clinic access and booking workflow. [Booking regression fix](https://github.com/Kanaagaat/dentalflow/commit/ecdd123c3504c2a622970cc4cb599b7f98b29216) and [patient directory](https://github.com/Kanaagaat/dentalflow/commit/3b293cfca2aa96b641aad47644b7872f439bc56c). |
+| 24B031983 | Pending confirmation | Earlier design review assignment: primary keys, data types and validation. GitHub evidence pending. |
+| 24B032109 | Pending confirmation | Earlier design review assignment: foreign keys, cardinalities and referential integrity. GitHub evidence pending. |
+| 24B032179 | Pending confirmation | Earlier design review assignment: SQL, access control and booking transactions. GitHub evidence pending. |
+| 24B032119 | Pending confirmation | Earlier design review assignment: ER diagram and database normalization. GitHub evidence pending. |
+
+DentalFlow is an AI-assisted WhatsApp receptionist for dental clinics. Patients can check the catalogue and book through a conversation. Clinic staff use a web dashboard to manage appointments, patients and conversations. The public deployment hosts a landing page and an authenticated staff application.
+
+| Demo component | Status | Scope and code |
+| --- | --- | --- |
+| 5+ functions | Works | Price lookup, slot search, booking confirmation, patient search, catalogue management and appointment management. Chat changes hand off to staff in the keyless demo. [Agent flow](src/lib/agent/process-message.ts), [booking rules](src/lib/booking/slots.ts), [appointments API](src/app/api/dashboard/appointments/route.ts). |
+| Multi-language | Partly | Russian and Kazakh patient-facing chat replies work in the sandbox. The navigation and clinic dashboard are primarily Russian. [Language rules](src/lib/agent/language.ts). |
+| Search | Works | Find patients by name or at least three phone digits. [Patients API](src/app/api/dashboard/patients/route.ts). |
+| Admin panel | Works | Session-protected overview, calendar, patients, services, staff, conversations and settings. [Dashboard](src/app/dashboard/) and [access guard](src/lib/auth/guard.ts). |
+
+[BIS design documents and diagrams](docs/bis-endterm/) · [Demo data](seed/) · [AI use](AI_USAGE.md)
+
+## BIS demo quick start
+
+Requirements: Git, Node.js 22+, npm and PostgreSQL 16+ with the standard `psql` client. Use a local PostgreSQL role with database creation access.
+
+```sh
+git clone https://github.com/Kanaagaat/dentalflow.git
+cd dentalflow
+npm ci
+cp .env.example .env.local
+createdb dentalflow_bis_demo
+```
+
+Set `DATABASE_URL` in `.env.local` to your local PostgreSQL connection string for `dentalflow_bis_demo`. Leave the Meta and AI keys empty for the local demo.
+
+```sh
+npm run db:migrate
+psql -d dentalflow_bis_demo -f seed/bis-demo.sql
+npm run admin:create
+npm run dev
+```
+
+Create the login `bis-demo-admin` with a password you choose. Open `http://localhost:3000/login` and sign in. Patients use WhatsApp in the deployed workflow. The local **Agent Test** page provides the patient conversation for the demo. [Demo steps and screenshots](docs/bis-endterm/demo.md).
+
+## Product setup and operations
+
 Рабочий MVP WhatsApp-агента для небольшой стоматологии. Интерфейс и серверные API запускаются без внешних ключей. При наличии прямого ключа OpenAI или Vercel AI Gateway агент использует LLM с ограниченным набором инструментов; иначе включается безопасный детерминированный режим.
 
 Подробная инструкция для владельца клиники: [подключение Meta WhatsApp Cloud API и Coexistence](docs/meta-whatsapp-clinic-setup.md).

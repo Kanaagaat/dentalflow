@@ -340,7 +340,10 @@ test("API отклоняет обратный диапазон дат", async ()
   assert.equal(response.status, 400)
 })
 
-test("исчерпанный tenant limit возвращает точное сообщение soft limit", async () => {
+test("исчерпанный tenant limit возвращает точное сообщение soft limit", async (context) => {
+  // The forecast needs at least three complete days in the clinic’s month.
+  context.mock.timers.enable({ apis: ["Date"], now: new Date("2026-09-16T12:00:00.000Z") })
+  installDemoClinic()
   setMemoryBillingSettings({
     clinicId: PRIMARY_CLINIC_ID,
     planName: "Мягкий лимит",
