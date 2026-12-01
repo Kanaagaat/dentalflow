@@ -15,7 +15,7 @@
 | 24B032179 | [nuralimstep](https://github.com/nuralimstep) | BIS design assignment: SQL, access control and booking transactions. |
 | 24B032119 | [Aiazhkkaa](https://github.com/Aiazhkkaa) | BIS design assignment: ER diagram and database normalization. |
 
-DentalFlow began as a personal project. The [first repository commit](https://github.com/Kanaagaat/dentalflow/commit/158956f329077883a6c412a2923bd2bdc9447839) is dated 7 September 2026. The team later adopted it for BIS. During team development, members committed and pushed through `Kanaagaat`. GitHub therefore records those changes under that account. The table records the course design assignments. Individual code evidence must be confirmed with each member.
+DentalFlow began as a personal project. The [first repository commit](https://github.com/Kanaagaat/dentalflow/commit/158956f329077883a6c412a2923bd2bdc9447839) is dated 7 September 2026. The team adopted it for BIS around late October or early November 2026. During team development, members committed and pushed through `Kanaagaat`. GitHub therefore records those changes under that account. The table records the course design assignments. Individual code evidence must be confirmed with each member.
 
 DentalFlow is an AI-assisted WhatsApp receptionist for dental clinics. Patients can check the catalogue and book through a conversation. Clinic staff use a web dashboard to manage appointments, patients and conversations. The public deployment hosts a landing page and an authenticated staff application.
 
