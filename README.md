@@ -2,10 +2,10 @@
 
 | BIS submission | Details |
 | --- | --- |
-| Lecture day and time | Pending confirmation |
-| Group number and name | Pending confirmation |
+| Lecture day and time | Thursday, 16:00–19:00 |
+| Group number and name | 10 — Online Doctor Appointment |
 | Team number | Pending confirmation |
-| Project name | DentalFlow |
+| Project name | Online Doctor Appointment (DentalFlow) |
 
 | Student ID | GitHub username | My contribution |
 | --- | --- | --- |
