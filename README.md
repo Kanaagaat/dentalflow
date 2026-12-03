@@ -3,19 +3,19 @@
 | BIS submission | Details |
 | --- | --- |
 | Lecture day and time | Thursday, 16:00–19:00 |
-| Group number and name | 10 — Online Doctor Appointment |
-| Team number | Pending confirmation |
-| Project name | Online Doctor Appointment (DentalFlow) |
+| Group number and name | 10 — Online Doctor Appointment System |
+| Team number | 10 |
+| Project name | Online Doctor Appointment System |
 
 | Student ID | GitHub username | My contribution |
 | --- | --- | --- |
-| 24B032003 | [Kanaagaat](https://github.com/Kanaagaat) | Started DentalFlow as a personal project and later brought it into BIS. Architecture and booking workflow. |
-| 24B031983 | [Alihansagat](https://github.com/Alihansagat) | BIS design assignment: primary keys, data types and validation. |
-| 24B032109 | [mlrwq](https://github.com/mlrwq) | BIS design assignment: foreign keys, cardinalities and referential integrity. |
-| 24B032179 | [nuralimstep](https://github.com/nuralimstep) | BIS design assignment: SQL, access control and booking transactions. |
-| 24B032119 | [Aiazhkkaa](https://github.com/Aiazhkkaa) | BIS design assignment: ER diagram and database normalization. |
+| 24B032003 | [Kanaagaat](https://github.com/Kanaagaat) | Started DentalFlow before BIS. Landing page and owner visuals, booking and rescheduling tool calls, doctor dashboard frontend. |
+| 24B031983 | [Alihansagat](https://github.com/Alihansagat) | Agent test interface, response latency, prompt-injection defense and LLM selection. |
+| 24B032109 | [mlrwq](https://github.com/mlrwq) | Deployment and hosting, PostgreSQL table relationships, data types, timestamp validation, constraints and backup planning. |
+| 24B032179 | [nuralimstep](https://github.com/nuralimstep) | Booking backend, SQL and transactions, agent/admin handover, and the two-hour doctor cancellation limit. |
+| 24B032119 | [Aiazhkkaa](https://github.com/Aiazhkkaa) | Clinic-cancellation discounts, analytics, troubleshooting and test runs. |
 
-DentalFlow began as a personal project. The [first repository commit](https://github.com/Kanaagaat/dentalflow/commit/158956f329077883a6c412a2923bd2bdc9447839) is dated 7 September 2026. The team adopted it for BIS around late October or early November 2026. During team development, members committed and pushed through `Kanaagaat`. GitHub therefore records those changes under that account. The table records the course design assignments. Individual code evidence must be confirmed with each member.
+DentalFlow began as a personal project. The [first repository commit](https://github.com/Kanaagaat/dentalflow/commit/158956f329077883a6c412a2923bd2bdc9447839) is dated 7 September 2026. The team adopted it for BIS around late October or early November 2026. During team development, members committed and pushed through `Kanaagaat`. GitHub therefore records those changes under that account. The table summarizes the contributions reported by the team. Some updates to the doctor portal, two-hour cancellation rule and compensation workflow are available in the team working copy; the public branch is the baseline for the demo below.
 
 DentalFlow is an AI-assisted WhatsApp receptionist for dental clinics. Patients can check the catalogue and book through a conversation. Clinic staff use a web dashboard to manage appointments, patients and conversations. The public deployment hosts a landing page and an authenticated staff application.
 
